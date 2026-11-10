@@ -6,15 +6,16 @@
 
 ```text
 프로그램/
-├── apps/              # 실행 가능한 개별 프로그램들
-│   └── system_info.py # 샘플 프로그램 (CLI / GUI 환경 정보 확인)
-├── shared/            # 여러 프로그램이 함께 쓰는 공통 코드
-│   └── runtime.py     # 경로 및 Windows UTF-8 콘솔 설정 헬퍼
-├── scripts/           # 더블클릭으로 실행할 수 있는 Windows .bat 런처 모음
-├── tests/             # 자동화 테스트 (unittest)
-├── .python-version    # 사용할 Python 버전 (3.12)
-├── pyproject.toml     # 프로젝트 설정 및 패키지 의존성 관리 (uv)
-└── .gitignore         # Git 제외 목록
+├── apps/                  # 실행 가능한 개별 프로그램들
+│   ├── mp3_player/        # Windows용 간단 MP3 플레이어 (GUI)
+│   └── system_info.py     # 샘플 프로그램 (CLI / GUI 환경 정보 확인)
+├── shared/                # 여러 프로그램이 함께 쓰는 공통 코드
+│   └── runtime.py         # 경로 및 Windows UTF-8 콘솔 설정 헬퍼
+├── scripts/               # 템플릿 생성기 및 더블클릭 실행용 .bat 런처 모음
+├── tests/                 # 자동화 테스트 (unittest)
+├── .python-version        # 사용할 Python 버전 (3.12)
+├── pyproject.toml         # 프로젝트 설정 및 패키지 의존성 관리 (uv)
+└── .gitignore             # Git 제외 목록
 ```
 
 ## 기본 환경 확인 및 실행
@@ -22,6 +23,9 @@
 이 폴더는 `uv` 가상환경(`.venv`)을 사용합니다.
 
 ```powershell
+# MP3 플레이어 실행
+uv run python -m apps.mp3_player
+
 # 샘플 프로그램 터미널 실행
 uv run python -m apps.system_info
 

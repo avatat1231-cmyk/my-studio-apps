@@ -17,6 +17,7 @@ dist/
 .env
 .env.*
 !.env.example
+.mp3_player_session.json
 
 # Logs & Temp
 *.log
