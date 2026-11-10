@@ -1,0 +1,18 @@
+[project]
+name = "local-programs"
+version = "0.1.0"
+description = "이 컴퓨터에서 활용할 수 있는 간단한 개인용 프로그램 모음"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+

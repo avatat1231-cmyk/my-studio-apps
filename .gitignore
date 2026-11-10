@@ -1,0 +1,35 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Build / Packaging (.exe 등)
+build/
+dist/
+*.spec
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs & Temp
+*.log
+*.tmp
+tmp/
+
+# Windows
+Thumbs.db
+Desktop.ini
+desktop.ini
+
+# Editor
+.vscode/*
+!.vscode/settings.json
+.idea/
+
