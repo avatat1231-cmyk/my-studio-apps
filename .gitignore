@@ -28,6 +28,7 @@ tmp/
 Thumbs.db
 Desktop.ini
 desktop.ini
+*.lnk
 
 # Editor
 .vscode/*

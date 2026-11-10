@@ -9,8 +9,10 @@ import unittest
 from pathlib import Path
 
 from apps.mp3_player.app import Mp3PlayerApp
+from apps.mp3_player.icon import build_ico_bytes, ensure_icon
 from apps.mp3_player.player_engine import PlaybackStatus
 from apps.mp3_player.playlist import PlaylistManager, format_ms
+from scripts.create_shortcut import create_mp3_shortcut
 
 
 class FakeAudioBackend:
@@ -188,6 +190,24 @@ class Mp3PlayerAppTests(unittest.TestCase):
             app.on_close()
             self.assertTrue(session_file.exists())
             self.assertGreaterEqual(backend.closed_count, 1)
+
+
+class IconAndShortcutTests(unittest.TestCase):
+    def test_build_ico_bytes_has_valid_header_and_four_frames(self) -> None:
+        raw = build_ico_bytes()
+        # ICO 헤더: reserved=0, type=1, count=4
+        self.assertEqual(raw[:6], b"\x00\x00\x01\x00\x04\x00")
+        with tempfile.TemporaryDirectory() as tmp:
+            ico_path = ensure_icon(Path(tmp) / "test.ico")
+            self.assertTrue(ico_path.is_file())
+            self.assertGreater(ico_path.stat().st_size, 1000)
+
+    def test_create_mp3_shortcut_creates_lnk_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shortcuts"
+            lnk = create_mp3_shortcut(dest)
+            self.assertTrue(lnk.is_file())
+            self.assertEqual(lnk.suffix.lower(), ".lnk")
 
 
 if __name__ == "__main__":

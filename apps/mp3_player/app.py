@@ -6,6 +6,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from apps.mp3_player.icon import ensure_icon
 from apps.mp3_player.player_engine import AudioBackend, AudioEngineError, WinMMPlayer
 from apps.mp3_player.playlist import PlaylistManager, format_ms
 from shared.runtime import ensure_utf8_console, project_root
@@ -48,6 +49,10 @@ class Mp3PlayerApp:
         self.root.geometry("480x540")
         self.root.minsize(420, 440)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        try:
+            self.root.iconbitmap(default=str(ensure_icon()))
+        except tk.TclError:
+            pass
 
         style = ttk.Style(self.root)
         if "vista" in style.theme_names():
