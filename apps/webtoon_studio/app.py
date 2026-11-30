@@ -58,6 +58,7 @@ from apps.webtoon_studio.icon import ensure_icon
 from apps.webtoon_studio.models import (
     ART_STYLES,
     ASPECT_PRESETS,
+    COLOR_OUTPUT_MODES,
     DIRECTING_PRESETS,
     EFFECT_PRESETS,
     STAGE_LABELS,
@@ -706,23 +707,31 @@ class WebtoonStudioWindow(QMainWindow):
         rv.addWidget(self.stage_preview, 1)
 
         gen_row = QHBoxLayout()
-        self.btn_gen_single_stage = QPushButton("✏️ 현재 단계만 생성")
+        self.btn_gen_single_stage = QPushButton("✏️ 현재 컷·단계만")
         self.btn_gen_single_stage.clicked.connect(self._run_generate_current_stage)
 
+        self.btn_gen_stage_only_batch = QPushButton("🎯 선택 단계만 영역 일괄")
+        self.btn_gen_stage_only_batch.setStyleSheet("background: #d97706; color: #ffffff; font-weight: bold; padding: 8px 12px;")
+        self.btn_gen_stage_only_batch.setToolTip(
+            "상단에서 고른 특정 작업(콘티/밑그림·스케치/선화·선따기/채색) 1가지만 선택 영역(또는 전체)에 일괄 적용합니다."
+        )
+        self.btn_gen_stage_only_batch.clicked.connect(self._run_generate_stage_only_batch)
+
         self.btn_gen_panel_all = QPushButton("🎨 선택 컷 4단계")
-        self.btn_gen_panel_all.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: bold; padding: 8px 12px;")
+        self.btn_gen_panel_all.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: bold; padding: 8px 10px;")
         self.btn_gen_panel_all.clicked.connect(self._run_generate_panel_all_stages)
 
-        self.btn_gen_section_all = QPushButton("📑 선택 영역(기·승·전·결) 작화")
-        self.btn_gen_section_all.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold; padding: 8px 14px;")
-        self.btn_gen_section_all.setToolTip("좌측 [작업 영역]에서 고른 1개 영역(예: 기 15컷)만 빠르게 채색까지 생성합니다.")
+        self.btn_gen_section_all = QPushButton("📑 선택 영역 4단계")
+        self.btn_gen_section_all.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold; padding: 8px 12px;")
+        self.btn_gen_section_all.setToolTip("좌측 [작업 영역]에서 고른 1개 영역(예: 기 15컷)의 4단계를 일괄 생성합니다.")
         self.btn_gen_section_all.clicked.connect(self._run_generate_selected_section)
 
-        self.btn_gen_all_panels = QPushButton("🚀 전체 컷 일괄")
-        self.btn_gen_all_panels.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: bold; padding: 8px 12px;")
+        self.btn_gen_all_panels = QPushButton("🚀 전체 컷 4단계")
+        self.btn_gen_all_panels.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: bold; padding: 8px 10px;")
         self.btn_gen_all_panels.clicked.connect(self._run_generate_all_panels)
 
         gen_row.addWidget(self.btn_gen_single_stage)
+        gen_row.addWidget(self.btn_gen_stage_only_batch, 1)
         gen_row.addWidget(self.btn_gen_panel_all)
         gen_row.addWidget(self.btn_gen_section_all, 1)
         gen_row.addWidget(self.btn_gen_all_panels)
@@ -884,6 +893,26 @@ class WebtoonStudioWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setSizes([480, 690])
         layout.addWidget(splitter, 1)
+
+        # 출력 기준 단계(콘티/밑그림/선화/채색) & 저장 색상(컬러/흑백) 선택 바
+        out_opt_row = QHBoxLayout()
+        self.output_stage_combo = QComboBox()
+        self.output_stage_combo.addItem("자동 (가장 완성된 단계 출력)", "auto")
+        for st in STAGE_ORDER:
+            self.output_stage_combo.addItem(f"{STAGE_LABELS[st]}만 출력", st)
+        self.output_stage_combo.currentIndexChanged.connect(self._on_output_options_changed)
+
+        self.color_mode_combo = QComboBox()
+        for key, lbl in COLOR_OUTPUT_MODES:
+            self.color_mode_combo.addItem(lbl, key)
+        self.color_mode_combo.currentIndexChanged.connect(self._on_output_options_changed)
+
+        out_opt_row.addWidget(QLabel("출력 단계:"))
+        out_opt_row.addWidget(self.output_stage_combo, 1)
+        out_opt_row.addSpacing(12)
+        out_opt_row.addWidget(QLabel("저장 색상:"))
+        out_opt_row.addWidget(self.color_mode_combo, 1)
+        layout.addLayout(out_opt_row)
 
         # 하단 최종 내보내기 바
         exp_row = QHBoxLayout()
@@ -1759,6 +1788,18 @@ class WebtoonStudioWindow(QMainWindow):
         self._save_current_panel_meta()
         self._generate_panels_batch([p])
 
+    def _run_generate_stage_only_batch(self) -> None:
+        """현재 라디오로 고른 특정 단계(콘티/밑그림·스케치/선화·선따기/채색)만 선택 영역(또는 전체)에 일괄 생성합니다."""
+        if not self._project.panels:
+            return
+        self._save_current_panel_meta()
+        st = self._active_stage
+        visible = list(getattr(self, "_visible_stage_panels", self._project.panels))
+        if not visible:
+            return
+        sec_txt = self.stage_section_combo.currentText().split("[")[0].strip()
+        self._generate_panels_batch(visible, label_prefix=f"{sec_txt} · {STAGE_LABELS[st]} 전용", only_stage=st)
+
     def _run_generate_selected_section(self) -> None:
         if not self._project.panels:
             return
@@ -1788,16 +1829,23 @@ class WebtoonStudioWindow(QMainWindow):
         self._save_current_panel_meta()
         self._generate_panels_batch(list(self._project.panels), label_prefix="전체 컷")
 
-    def _generate_panels_batch(self, targets: list[PanelItem], *, label_prefix: str = "") -> None:
+    def _generate_panels_batch(
+        self,
+        targets: list[PanelItem],
+        *,
+        label_prefix: str = "",
+        only_stage: StageName | None = None,
+    ) -> None:
         out_dir = self._asset_dir()
         stamp = datetime.now().strftime("%H%M%S")
         engine = self._engine_mode()
         api_key = self._settings.get("gemini_api_key", "")
-        local_model = self._settings.get("local_sd_model", "stabilityai/sdxl-turbo")
+        local_model = self._settings.get("local_sd_model", "cagliostrolab/animagine-xl-3.1")
         char_refs = self._char_ref_paths()
         target_size = self._project.target_size()
 
-        self._set_busy(True, f"{len(targets)}개 컷의 4단계(콘티→밑그림→선화→채색) 일괄 생성을 시작합니다...")
+        stage_desc = STAGE_LABELS[only_stage] if only_stage else "4단계(콘티→채색)"
+        self._set_busy(True, f"{len(targets)}개 컷의 {stage_desc} 일괄 생성을 시작합니다...")
 
         def task(status_cb, progress_cb):
             effective = resolve_effective_engine(engine, api_key)
@@ -1815,16 +1863,21 @@ class WebtoonStudioWindow(QMainWindow):
                     style_refs=self._project.style_ref_images,
                     local_sd_model=local_model,
                     stamp=stamp,
+                    only_stage=only_stage,
                     status_cb=status_cb,
                     progress_cb=progress_cb,
                 )
                 return len(targets)
 
-            total = len(targets) * len(STAGE_ORDER)
+            stages_to_run: tuple[StageName, ...] = (only_stage,) if only_stage else STAGE_ORDER
+            total = len(targets) * len(stages_to_run)
             done_n = 0
             for p in targets:
                 prev_img: str | None = None
-                for st in STAGE_ORDER:
+                if only_stage:
+                    st_i = STAGE_ORDER.index(only_stage)
+                    prev_img = p.get_stage_path(STAGE_ORDER[st_i - 1]) if st_i > 0 else None
+                for st in stages_to_run:
                     status_cb(f"컷 {p.index} — {STAGE_LABELS[st]} 생성 중...")
                     out_p = out_dir / f"p{p.index:02d}_{st}_{stamp}.png"
                     generate_stage_artwork(
@@ -1839,7 +1892,7 @@ class WebtoonStudioWindow(QMainWindow):
                         scene_desc=p.scene_desc,
                         camera_angle=p.camera_angle,
                         source_image=self._project.source_image_path or None,
-                        prev_stage_image=prev_img,
+                        prev_stage_image=prev_img or None,
                         character_refs=char_refs,
                         style_refs=self._project.style_ref_images,
                         directing_notes=self._project.directing_notes,
@@ -1857,7 +1910,8 @@ class WebtoonStudioWindow(QMainWindow):
             self._refresh_stage_preview()
             self._refresh_compose_preview()
             tag = f"[{label_prefix}] " if label_prefix else ""
-            self._auto_save_progress("color", f"{tag}{count}개 컷 4단계(콘티→채색) 작화 완료")
+            step_key = only_stage or "color"
+            self._auto_save_progress(step_key, f"{tag}{count}개 컷 {stage_desc} 작화 완료")
             self._set_busy(False, f"{tag}{count}개 컷 작화 완료 (자동 저장됨)")
 
         self._run_worker(task, done)
@@ -1989,16 +2043,28 @@ class WebtoonStudioWindow(QMainWindow):
             p.sfx_items.pop(row)
             self._on_compose_panel_changed(self.compose_panel_combo.currentIndex())
 
+    def _on_output_options_changed(self) -> None:
+        if self._syncing_ui:
+            return
+        self._project.output_stage = str(self.output_stage_combo.currentData() or "auto")
+        self._project.output_color_mode = str(self.color_mode_combo.currentData() or "color")
+        self._refresh_compose_preview()
+
     def _refresh_compose_preview(self) -> None:
         p = self._current_compose_panel()
         if p is None:
             _set_label_pixmap(self.compose_preview, None, "편집할 컷이 없습니다.")
             return
-        rendered = render_panel_with_overlays(p, target_size=self._project.target_size())
+        rendered = render_panel_with_overlays(
+            p,
+            target_size=self._project.target_size(),
+            stage_override=self._project.output_stage,
+            color_mode=self._project.output_color_mode,
+        )
         _set_label_pixmap(self.compose_preview, _pil_to_pixmap(rendered), "")
 
     # ------------------------------------------------------------------
-    # 최종 내보내기 4종
+    # 최종 내보내기 5종 (컬러/흑백 및 선택 단계 반영)
     # ------------------------------------------------------------------
     def _export_section_vertical_scrolls(self) -> None:
         if not self._project.panels:
@@ -2012,10 +2078,12 @@ class WebtoonStudioWindow(QMainWindow):
             folder,
             title=self._project.title,
             target_size=self._project.target_size(),
+            stage_override=self._project.output_stage,
+            color_mode=self._project.output_color_mode,
         )
         self._last_export_path = Path(folder)
         self._project.exported = True
-        self._auto_save_progress("compose", f"영역별 세로 웹툰 {len(saved)}개 파일 분할 내보내기 완료")
+        self._auto_save_progress("compose", f"영역별 세로 웹툰 {len(saved)}개 파일 분할 내보내기 완료 ({self._project.output_color_mode})")
         self.btn_open_export.setEnabled(True)
         self.status_lbl.setText(f"영역별 세로 웹툰 {len(saved)}개 파일 저장 완료!")
         QMessageBox.information(
@@ -2032,7 +2100,13 @@ class WebtoonStudioWindow(QMainWindow):
         )
         if not path:
             return
-        saved = export_vertical_scroll_png(self._project.panels, path, target_size=self._project.target_size())
+        saved = export_vertical_scroll_png(
+            self._project.panels,
+            path,
+            target_size=self._project.target_size(),
+            stage_override=self._project.output_stage,
+            color_mode=self._project.output_color_mode,
+        )
         self._last_export_path = saved
         self._project.exported = True
         self._auto_save_progress("compose", f"세로 웹툰 합본 PNG 내보내기 완료 ({saved.name})")
@@ -2046,7 +2120,13 @@ class WebtoonStudioWindow(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "16:9 유튜브 슬라이드 저장 폴더 선택")
         if not folder:
             return
-        saved = export_slides_16_9(self._project.panels, folder, target_size=self._project.target_size())
+        saved = export_slides_16_9(
+            self._project.panels,
+            folder,
+            target_size=self._project.target_size(),
+            stage_override=self._project.output_stage,
+            color_mode=self._project.output_color_mode,
+        )
         self._last_export_path = Path(folder)
         self.btn_open_export.setEnabled(True)
         self.status_lbl.setText(f"16:9 유튜브 슬라이드 {len(saved)}장 저장 완료!")
@@ -2060,7 +2140,12 @@ class WebtoonStudioWindow(QMainWindow):
             return
         out_dir = Path(folder)
         for p in self._project.panels:
-            img = render_panel_with_overlays(p, target_size=self._project.target_size())
+            img = render_panel_with_overlays(
+                p,
+                target_size=self._project.target_size(),
+                stage_override=self._project.output_stage,
+                color_mode=self._project.output_color_mode,
+            )
             img.save(str(out_dir / f"panel_{p.index:02d}.png"), format="PNG")
         self._last_export_path = out_dir
         self.btn_open_export.setEnabled(True)
@@ -2082,6 +2167,8 @@ class WebtoonStudioWindow(QMainWindow):
             target_size=self._project.target_size(),
             manga_80s_layout=is_80s,
             title=self._project.title,
+            stage_override=self._project.output_stage,
+            color_mode=self._project.output_color_mode,
         )
         self._last_export_path = saved
         self._project.exported = True
@@ -2120,6 +2207,12 @@ class WebtoonStudioWindow(QMainWindow):
         sci = self.section_count_combo.findData(self._project.section_count)
         if sci >= 0:
             self.section_count_combo.setCurrentIndex(sci)
+        osi = self.output_stage_combo.findData(self._project.output_stage)
+        if osi >= 0:
+            self.output_stage_combo.setCurrentIndex(osi)
+        cmi = self.color_mode_combo.findData(self._project.output_color_mode)
+        if cmi >= 0:
+            self.color_mode_combo.setCurrentIndex(cmi)
         self._syncing_ui = False
         self._refresh_moodboard_label()
         self._refresh_design_lists()
@@ -2181,6 +2274,7 @@ class WebtoonStudioWindow(QMainWindow):
             self.btn_gen_char,
             self.btn_gen_bg,
             self.btn_gen_single_stage,
+            self.btn_gen_stage_only_batch,
             self.btn_gen_panel_all,
             self.btn_gen_section_all,
             self.btn_gen_all_panels,

@@ -13,10 +13,16 @@ StageName = Literal["conti", "sketch", "lineart", "color"]
 STAGE_ORDER: tuple[StageName, ...] = ("conti", "sketch", "lineart", "color")
 STAGE_LABELS: dict[StageName, str] = {
     "conti": "① 콘티 (구도)",
-    "sketch": "② 밑그림 (러프)",
-    "lineart": "③ 선화 (잉킹)",
+    "sketch": "② 밑그림 (스케치)",
+    "lineart": "③ 선화 (선따기)",
     "color": "④ 채색 (완성)",
 }
+
+COLOR_OUTPUT_MODES: list[tuple[str, str]] = [
+    ("color", "🎨 컬러 (Color — 기본)"),
+    ("grayscale", "⚫ 흑백 (만화책 그레이스케일 · 인쇄 추천)"),
+    ("bw_ink", "✒ 순수 흑백 잉크 (고대비 펜선 · 프린트용)"),
+]
 
 PIPELINE_STEPS: list[tuple[str, str, int, StageName | None]] = [
     ("story", "1. 스토리 구상", 0, None),
@@ -173,6 +179,8 @@ class WebtoonProject:
     last_saved_at: str = ""
     exported: bool = False
     section_count: int = 4
+    output_color_mode: str = "color"  # color | grayscale | bw_ink
+    output_stage: str = "auto"  # auto | conti | sketch | lineart | color
 
     def get_sections(self, count: int | None = None) -> list[dict]:
         """전체 컷을 4개(기·승·전·결) ~ 6개 영역으로 균등 분할해 반환합니다."""
@@ -404,6 +412,8 @@ class WebtoonProject:
             last_saved_at=str(data.get("last_saved_at") or ""),
             exported=bool(data.get("exported", False)),
             section_count=max(4, min(6, int(data.get("section_count", 4) or 4))),
+            output_color_mode=str(data.get("output_color_mode") or "color"),
+            output_stage=str(data.get("output_stage") or "auto"),
         )
 
     def save(self, path: Path | str) -> Path:

@@ -319,6 +319,30 @@ class WebtoonStudioTests(unittest.TestCase):
             self.assertEqual(len(doc), 2)
             doc.close()
 
+            # 컬러 / 흑백 그레이스케일 / 순수 흑백 잉크 출력 및 특정 단계(선화) 전용 렌더링 검증
+            from apps.webtoon_studio.stylizer import apply_color_mode
+
+            sample_color = _make_sample_photo(root / "c.png")
+            im_c = Image.open(sample_color)
+            im_gray = apply_color_mode(im_c, "grayscale")
+            arr_g = np.array(im_gray)
+            self.assertTrue(np.array_equal(arr_g[:, :, 0], arr_g[:, :, 1]))
+            self.assertTrue(np.array_equal(arr_g[:, :, 1], arr_g[:, :, 2]))
+
+            im_bw = apply_color_mode(im_c, "bw_ink")
+            uniq_vals = set(np.unique(np.array(im_bw)).tolist())
+            self.assertTrue(uniq_vals.issubset({0, 255}))
+
+            proj.panels[0].lineart_path = str(sample_color)
+            bw_panel = render_panel_with_overlays(
+                proj.panels[0],
+                target_size=(360, 480),
+                stage_override="lineart",
+                color_mode="grayscale",
+            )
+            arr_bp = np.array(bw_panel)
+            self.assertTrue(np.array_equal(arr_bp[:, :, 0], arr_bp[:, :, 2]))
+
 
 if __name__ == "__main__":
     unittest.main()

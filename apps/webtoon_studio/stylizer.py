@@ -467,31 +467,69 @@ def _draw_sfx_item(canvas: Image.Image, sfx: SfxItem) -> None:
     canvas.alpha_composite(patch, dest=(px, py))
 
 
+def apply_color_mode(img: Image.Image, color_mode: str = "color") -> Image.Image:
+    """저장 색상 모드(color / grayscale / bw_ink)를 적용합니다."""
+    rgb = img.convert("RGB")
+    if color_mode == "grayscale":
+        gray = rgb.convert("L")
+        # 80년대 인쇄 만화책처럼 명암이 또렷한 그레이스케일 톤 보정
+        gray = ImageEnhance.Contrast(gray).enhance(1.18)
+        return gray.convert("RGB")
+    if color_mode == "bw_ink":
+        gray = np.array(rgb.convert("L"), dtype=np.uint8)
+        # 고대비 순수 흑백 잉크 (프린트/복사 시 번짐 없는 선명한 펜선)
+        bw = cv2.adaptiveThreshold(
+            cv2.GaussianBlur(gray, (3, 3), 0),
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            blockSize=15,
+            C=8,
+        )
+        return Image.fromarray(bw).convert("RGB")
+    return rgb
+
+
 def render_panel_with_overlays(
     panel: PanelItem,
     *,
     base_image_path: str | Path | None = None,
     target_size: tuple[int, int] = (720, 1280),
+    stage_override: str = "auto",
+    color_mode: str = "color",
 ) -> Image.Image:
-    """컷 이미지에 연출 필터 + 말풍선 + 효과음을 합성한 최종 RGB 이미지를 반환합니다."""
-    img_path = str(base_image_path or panel.best_available_image())
+    """컷 이미지에 연출 필터 + 색상 모드(컬러/흑백) + 말풍선 + 효과음을 합성한 최종 RGB 이미지를 반환합니다."""
+    if base_image_path:
+        img_path = str(base_image_path)
+    elif stage_override in ("conti", "sketch", "lineart", "color"):
+        picked = panel.get_stage_path(stage_override)  # type: ignore[arg-type]
+        img_path = picked if (picked and Path(picked).exists()) else panel.best_available_image()
+    else:
+        img_path = panel.best_available_image()
+
     if img_path and Path(img_path).exists():
         base = Image.open(img_path).convert("RGB")
     else:
+        fallback_stage = stage_override if stage_override in ("conti", "sketch", "lineart", "color") else "color"
         base = render_storyboard_card(
-            "color",
+            fallback_stage,
             panel.title or f"컷 {panel.index}",
             panel.scene_desc,
             panel.camera_angle,
             target_size,
         )
 
-    styled = apply_webtoon_effects(base, panel.effect_preset).convert("RGBA")
+    styled = apply_webtoon_effects(base, panel.effect_preset)
+    styled = apply_color_mode(styled, color_mode).convert("RGBA")
     for bubble in panel.bubbles:
         _draw_speech_bubble(styled, bubble)
     for sfx in panel.sfx_items:
         _draw_sfx_item(styled, sfx)
-    return styled.convert("RGB")
+    out_rgb = styled.convert("RGB")
+    if color_mode in ("grayscale", "bw_ink"):
+        # 말풍선·효과음까지 전체 출력물을 깔끔한 흑백으로 통일
+        out_rgb = out_rgb.convert("L").convert("RGB")
+    return out_rgb
 
 
 # ----------------------------------------------------------------------
@@ -505,13 +543,20 @@ def export_vertical_scroll_png(
     panel_gap: int = 28,
     bg_color: tuple[int, int, int] = (255, 255, 255),
     target_size: tuple[int, int] = (720, 1280),
+    stage_override: str = "auto",
+    color_mode: str = "color",
 ) -> Path:
     """모든 컷을 네이버/카카오 웹툰 스타일의 세로 연속 스크롤 PNG 1장으로 합쳐 저장합니다."""
     if not panels:
         raise ValueError("내보낼 컷이 없습니다.")
     rendered: list[Image.Image] = []
     for p in panels:
-        img = render_panel_with_overlays(p, target_size=target_size)
+        img = render_panel_with_overlays(
+            p,
+            target_size=target_size,
+            stage_override=stage_override,
+            color_mode=color_mode,
+        )
         scale = target_width / max(1, img.width)
         nh = max(1, int(round(img.height * scale)))
         rendered.append(img.resize((target_width, nh), Image.Resampling.LANCZOS))
@@ -538,6 +583,8 @@ def export_vertical_scroll_by_sections(
     panel_gap: int = 28,
     bg_color: tuple[int, int, int] = (255, 255, 255),
     target_size: tuple[int, int] = (720, 1280),
+    stage_override: str = "auto",
+    color_mode: str = "color",
 ) -> list[Path]:
     """4~6개 영역(기·승·전·결 등)별로 각각 세로 스크롤 웹툰 합본 PNG 파일을 분할 저장합니다."""
     import re
@@ -560,6 +607,8 @@ def export_vertical_scroll_by_sections(
             panel_gap=panel_gap,
             bg_color=bg_color,
             target_size=target_size,
+            stage_override=stage_override,
+            color_mode=color_mode,
         )
         saved.append(out_p)
     if not saved:
@@ -574,6 +623,8 @@ def export_slides_16_9(
     slide_size: tuple[int, int] = (1920, 1080),
     bg_color: tuple[int, int, int] = (15, 23, 42),
     target_size: tuple[int, int] = (1280, 720),
+    stage_override: str = "auto",
+    color_mode: str = "color",
 ) -> list[Path]:
     """각 컷을 16:9 유튜브 강의 슬라이드 PNG 세트로 내보냅니다."""
     if not panels:
@@ -583,7 +634,12 @@ def export_slides_16_9(
     sw, sh = slide_size
     saved: list[Path] = []
     for idx, p in enumerate(panels, start=1):
-        img = render_panel_with_overlays(p, target_size=target_size)
+        img = render_panel_with_overlays(
+            p,
+            target_size=target_size,
+            stage_override=stage_override,
+            color_mode=color_mode,
+        )
         scale = min(sw / max(1, img.width), sh / max(1, img.height))
         nw, nh = max(1, int(round(img.width * scale))), max(1, int(round(img.height * scale)))
         resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
@@ -602,6 +658,8 @@ def export_webtoon_pdf(
     target_size: tuple[int, int] = (720, 1280),
     manga_80s_layout: bool = False,
     title: str = "",
+    stage_override: str = "auto",
+    color_mode: str = "color",
 ) -> Path:
     """모든 컷을 고화질 PDF 문서로 내보냅니다 (80년대 만화책 규격 선택 시 A4 4컷 페이지 자동 조판)."""
     import io
@@ -627,7 +685,7 @@ def export_webtoon_pdf(
 
         for page_idx in range(0, len(panels), 4):
             batch = panels[page_idx : page_idx + 4]
-            page_im = Image.new("RGB", (pw, ph), (252, 250, 245))
+            page_im = Image.new("RGB", (pw, ph), (255, 255, 255) if color_mode != "color" else (252, 250, 245))
             draw = ImageDraw.Draw(page_im)
 
             # 상단 작품 제목 & 페이지 헤더
@@ -644,7 +702,12 @@ def export_webtoon_pdf(
                 r, c = divmod(slot_i, 2)
                 x0 = margin_x + c * (cell_w + gutter)
                 y0 = margin_y + header_h + r * (cell_h + gutter)
-                rendered = render_panel_with_overlays(p, target_size=target_size)
+                rendered = render_panel_with_overlays(
+                    p,
+                    target_size=target_size,
+                    stage_override=stage_override,
+                    color_mode=color_mode,
+                )
                 fitted = fit_image_to_canvas(rendered, (cell_w, cell_h))
                 page_im.paste(fitted, (x0, y0))
                 # 80년대 만화책 특유의 또렷한 검정 컷 외곽선
@@ -663,7 +726,12 @@ def export_webtoon_pdf(
             page.insert_image(pymupdf.Rect(0, 0, w_pt, h_pt), stream=buf.getvalue())
     else:
         for p in panels:
-            img = render_panel_with_overlays(p, target_size=target_size)
+            img = render_panel_with_overlays(
+                p,
+                target_size=target_size,
+                stage_override=stage_override,
+                color_mode=color_mode,
+            )
             buf = io.BytesIO()
             img.save(buf, format="PNG")
             w_pt, h_pt = float(img.width) * 0.75, float(img.height) * 0.75

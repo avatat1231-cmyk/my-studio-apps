@@ -784,10 +784,11 @@ def generate_panels_batch_local_rtx(
     style_refs: Sequence[Path | str] = (),
     local_sd_model: str = "cagliostrolab/animagine-xl-3.1",
     stamp: str = "000000",
+    only_stage: StageName | None = None,
     status_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> list[PanelItem]:
-    """RTX 5060 Ti에서 모델을 1회만 로드해 전체 컷을 고속 작화하고, 픽셀 일치 4단계(콘티→채색)를 생성합니다."""
+    """RTX 5060 Ti에서 모델을 1회만 로드해 전체 컷(또는 특정 단계만)을 고속 작화합니다."""
     import tempfile
 
     if not APPLIO_PYTHON.exists() or not LOCAL_SD_WORKER.exists():
@@ -795,30 +796,31 @@ def generate_panels_batch_local_rtx(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     jobs: list[dict] = []
-    color_paths: list[Path] = []
+    gen_paths: list[Path] = []
     w, h = target_size
+    gen_stage: StageName = only_stage or "color"
 
     base_neg = (
         "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, "
         "worst quality, low quality, jpeg artifacts, signature, watermark, blurry, speech bubble"
     )
     for idx, p in enumerate(panels):
-        color_p = output_dir / f"p{p.index:02d}_color_{stamp}.png"
-        color_paths.append(color_p)
+        out_p = output_dir / f"p{p.index:02d}_{gen_stage}_{stamp}.png"
+        gen_paths.append(out_p)
         prompt, extra_neg = build_local_webtoon_prompt(
             p.visual_prompt or p.scene_desc,
             art_style=art_style,
             camera_angle=p.camera_angle,
             character_desc=character_desc,
             character_gender=character_gender,
-            stage="color",
+            stage=gen_stage,
         )
         full_neg = f"{base_neg}, {extra_neg}" if extra_neg else base_neg
         jobs.append(
             {
                 "prompt": prompt,
                 "negative_prompt": full_neg,
-                "output": str(color_p),
+                "output": str(out_p),
                 "width": w,
                 "height": h,
                 "init_image": str(source_image) if (source_image and Path(source_image).exists()) else "",
@@ -877,27 +879,38 @@ def generate_panels_batch_local_rtx(
         if ret != 0:
             raise RuntimeError("로컬 RTX 웹툰 생성 오류:\n" + "\n".join(last_lines[-20:]))
 
-    # 생성된 고화질 채색 일러스트에서 픽셀 일치 콘티/밑그림/선화 레이어 생성 (+ 무드보드 색감 반영)
+    # 특정 단계 전용 실행 시 해당 단계만 저장; 전체 실행 시 4단계 픽셀 일치 레이어 파생
     valid_style_refs = [Path(sr) for sr in style_refs if str(sr) and Path(sr).exists()]
-    for idx, (p, color_p) in enumerate(zip(panels, color_paths)):
-        if not color_p.exists():
+    for idx, (p, gen_p) in enumerate(zip(panels, gen_paths)):
+        if not gen_p.exists():
             continue
-        base_im = Image.open(color_p).convert("RGB")
-        if valid_style_refs:
-            base_im = apply_moodboard_color_transfer(base_im, valid_style_refs[0], strength=0.40)
-            base_im.save(str(color_p), format="PNG")
+        base_im = Image.open(gen_p).convert("RGB")
+        if only_stage is not None:
+            if only_stage == "conti":
+                make_conti_layout(base_im, base_im.size).save(str(gen_p), format="PNG")
+            elif only_stage == "sketch":
+                make_rough_sketch(base_im, base_im.size).save(str(gen_p), format="PNG")
+            elif only_stage == "lineart":
+                make_clean_lineart(base_im, base_im.size).save(str(gen_p), format="PNG")
+            elif only_stage == "color" and valid_style_refs:
+                apply_moodboard_color_transfer(base_im, valid_style_refs[0], strength=0.40).save(str(gen_p), format="PNG")
+            p.set_stage_path(only_stage, str(gen_p))
+        else:
+            if valid_style_refs:
+                base_im = apply_moodboard_color_transfer(base_im, valid_style_refs[0], strength=0.40)
+                base_im.save(str(gen_p), format="PNG")
 
-        conti_p = output_dir / f"p{p.index:02d}_conti_{stamp}.png"
-        sketch_p = output_dir / f"p{p.index:02d}_sketch_{stamp}.png"
-        lineart_p = output_dir / f"p{p.index:02d}_lineart_{stamp}.png"
-        make_conti_layout(base_im, base_im.size).save(str(conti_p), format="PNG")
-        make_rough_sketch(base_im, base_im.size).save(str(sketch_p), format="PNG")
-        make_clean_lineart(base_im, base_im.size).save(str(lineart_p), format="PNG")
+            conti_p = output_dir / f"p{p.index:02d}_conti_{stamp}.png"
+            sketch_p = output_dir / f"p{p.index:02d}_sketch_{stamp}.png"
+            lineart_p = output_dir / f"p{p.index:02d}_lineart_{stamp}.png"
+            make_conti_layout(base_im, base_im.size).save(str(conti_p), format="PNG")
+            make_rough_sketch(base_im, base_im.size).save(str(sketch_p), format="PNG")
+            make_clean_lineart(base_im, base_im.size).save(str(lineart_p), format="PNG")
 
-        p.set_stage_path("conti", str(conti_p))
-        p.set_stage_path("sketch", str(sketch_p))
-        p.set_stage_path("lineart", str(lineart_p))
-        p.set_stage_path("color", str(color_p))
+            p.set_stage_path("conti", str(conti_p))
+            p.set_stage_path("sketch", str(sketch_p))
+            p.set_stage_path("lineart", str(lineart_p))
+            p.set_stage_path("color", str(gen_p))
         if progress_cb:
             progress_cb(85 + int(15 * ((idx + 1) / max(1, len(panels)))), 100)
     return list(panels)
