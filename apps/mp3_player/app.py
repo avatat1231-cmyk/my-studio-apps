@@ -46,8 +46,8 @@ class Mp3PlayerApp:
 
     def _configure_window(self) -> None:
         self.root.title("간단 MP3 플레이어")
-        self.root.geometry("480x540")
-        self.root.minsize(420, 440)
+        self.root.geometry("520x560")
+        self.root.minsize(480, 460)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         try:
             self.root.iconbitmap(default=str(ensure_icon()))
@@ -165,16 +165,19 @@ class Mp3PlayerApp:
         manage_frame.grid(row=3, column=0, sticky="ew", pady=(10, 4))
 
         buttons = [
-            ("+ 파일", self.add_files),
-            ("+ 폴더", self.add_folder),
-            ("- 삭제", self.remove_selected),
-            ("비우기", self.clear_playlist),
-            ("목록 저장", self.save_playlist),
-            ("목록 열기", self.load_playlist),
+            ("+ 파일", self.add_files, 7),
+            ("+ 폴더", self.add_folder, 7),
+            ("- 삭제", self.remove_selected, 7),
+            ("비우기", self.clear_playlist, 7),
+            ("목록 저장", self.save_playlist, 9),
+            ("목록 열기", self.load_playlist, 9),
         ]
-        for idx, (label, cmd) in enumerate(buttons):
-            btn = ttk.Button(manage_frame, text=label, command=cmd, takefocus=0)
-            btn.pack(side="left", padx=(0 if idx == 0 else 4, 0))
+        for idx, (label, cmd, btn_width) in enumerate(buttons):
+            manage_frame.columnconfigure(idx, weight=1)
+            btn = ttk.Button(
+                manage_frame, text=label, width=btn_width, command=cmd, takefocus=0
+            )
+            btn.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 4, 0))
 
         self.status_var = tk.StringVar(value="준비됨")
         ttk.Label(outer, textvariable=self.status_var, foreground="#555555", anchor="w").grid(
@@ -189,6 +192,7 @@ class Mp3PlayerApp:
         self.root.bind("<Control-Right>", lambda _e: self.next_track())
         self.root.bind("<Control-o>", lambda _e: self.add_files())
         self.root.bind("<Control-s>", lambda _e: self.save_playlist())
+        self.root.bind("<Control-l>", lambda _e: self.load_playlist())
 
     def _handle_space(self, _event: tk.Event[tk.Misc]) -> str:
         self.toggle_play_pause()

@@ -18,6 +18,8 @@ dist/
 .env.*
 !.env.example
 .mp3_player_session.json
+playlists/
+output/
 
 # Logs & Temp
 *.log
@@ -34,4 +36,25 @@ desktop.ini
 .vscode/*
 !.vscode/settings.json
 .idea/
+
+# App Secrets, User Data & Large AI Models
+apps/webtoon_studio/settings.json
+apps/webtoon_studio/workspace_assets/
+apps/webtoon_studio/projects/
+apps/voice_changer/rvc_models/
+apps/voice_changer/rvc_datasets/
+apps/voice_changer/voice_samples/
+apps/voice_changer/voice_profile.json
+apps/voice_changer/voice_profile_cache.pt
+apps/voice_changer/outputs/
+apps/pdf_editor/recent_files.json
+apps/pdf_editor/pdf_studio_settings.json
+apps/parking_helper/config.json
+tools/
+deploy/
+*.pth
+*.index
+*.pt
+*.onnx
+
 

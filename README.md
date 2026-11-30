@@ -8,6 +8,7 @@
 프로그램/
 ├── apps/                  # 실행 가능한 개별 프로그램들
 │   ├── mp3_player/        # Windows용 간단 MP3 플레이어 (GUI)
+│   ├── story_video/       # 소설/장문 텍스트 오디오북 영상 변환기 (GUI)
 │   └── system_info.py     # 샘플 프로그램 (CLI / GUI 환경 정보 확인)
 ├── shared/                # 여러 프로그램이 함께 쓰는 공통 코드
 │   └── runtime.py         # 경로 및 Windows UTF-8 콘솔 설정 헬퍼
@@ -23,6 +24,9 @@
 이 폴더는 `uv` 가상환경(`.venv`)을 사용합니다.
 
 ```powershell
+# 소설 오디오북 영상 변환기 실행
+uv run python -m apps.story_video
+
 # MP3 플레이어 실행
 uv run python -m apps.mp3_player
 

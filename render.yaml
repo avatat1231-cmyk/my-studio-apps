@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: parking-helper-pwa
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python -m apps.parking_helper --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.13"
+      - key: DEFAULT_NAVI
+        value: kakaonavi
+      - key: SEOUL_API_KEY
+        sync: false
+      - key: PUBLIC_DATA_KEY
+        sync: false
+      - key: KAKAO_REST_KEY
+        sync: false

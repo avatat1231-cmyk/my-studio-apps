@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>공영주차 도우미</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+      --kakao: #fee500;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 32px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 1500;
+      background: var(--primary);
+      color: #fff;
+      padding: 12px 14px 10px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+    }
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 800;
+    }
+    .brand-badge {
+      background: #fff;
+      color: var(--primary);
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 16px;
+    }
+    .header-actions { display: flex; gap: 6px; }
+    .icon-btn {
+      background: rgba(255, 255, 255, 0.18);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .icon-btn:active { background: rgba(255, 255, 255, 0.32); }
+    .search-row {
+      display: flex;
+      gap: 6px;
+      position: relative;
+    }
+    .search-row input {
+      flex: 1;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    .search-row button {
+      background: #0f172a;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 0 14px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #search-results {
+      position: absolute;
+      top: 46px;
+      left: 0;
+      right: 0;
+      background: #fff;
+      color: var(--text);
+      border-radius: 10px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.28);
+      max-height: 55vh;
+      overflow-y: auto;
+      z-index: 2000;
+      display: none;
+    }
+    .search-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .search-item:last-child { border-bottom: none; }
+    .search-item:hover { background: #eff6ff; }
+    .search-item-title { font-weight: 700; font-size: 14px; }
+    .search-item-addr { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    #map {
+      width: 100%;
+      height: 240px;
+      background: #dbeafe;
+      border-bottom: 1px solid var(--border);
+    }
+    .controls {
+      background: #fff;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .chip-label { font-size: 12px; color: var(--muted); font-weight: 700; margin-right: 2px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .status-bar {
+      padding: 8px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .demo-pill {
+      background: #fef3c7;
+      color: #92400e;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .list {
+      padding: 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .lot-name { font-size: 16px; font-weight: 800; line-height: 1.3; }
+    .lot-dist {
+      background: #eff6ff;
+      color: var(--primary);
+      font-weight: 800;
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    .lot-addr { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .metric-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .metric-title { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .metric-val { font-size: 15px; font-weight: 800; margin-top: 2px; }
+    .metric-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .st-available { color: var(--green); }
+    .st-limited { color: var(--amber); }
+    .st-full { color: var(--red); }
+    .st-unknown { color: var(--muted); }
+
+    .hours { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .navi-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    .btn-navi-main {
+      flex: 1;
+      min-width: 150px;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .navi-kakaonavi { background: var(--kakao); color: #191919; }
+    .navi-tmap { background: #2563eb; color: #fff; }
+    .navi-naver { background: #03c75a; color: #fff; }
+    .navi-kakaomap { background: #3b82f6; color: #fff; }
+    .navi-google { background: #334155; color: #fff; }
+    .btn-navi-sub {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-navi-sub:active { background: #e2e8f0; }
+
+    /* 설정 모달 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal {
+      background: #fff;
+      width: 100%;
+      max-width: 460px;
+      border-radius: 16px;
+      padding: 18px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .modal h2 { margin: 0 0 12px; font-size: 18px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 13px;
+    }
+    .field small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+    .modal-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-cancel {
+      background: #e2e8f0;
+      color: var(--text);
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pin-badge {
+      border-radius: 999px;
+      color: #fff;
+      font-weight: 800;
+      font-size: 11px;
+      text-align: center;
+      line-height: 26px;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-badge">P</span>
+        <span>공영주차 도우미</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="btn-gps">📍 내 위치</button>
+        <button class="icon-btn" id="btn-settings">⚙ 설정</button>
+      </div>
+    </div>
+    <form class="search-row" id="search-form" action="javascript:void(0)">
+      <input id="dest-input" type="search" enterkeyhint="search" placeholder="목적지 검색 (예: 강남역, 명동, 수원역, 부산역)" autocomplete="off" />
+      <button id="btn-search" type="submit">검색</button>
+      <div id="search-results"></div>
+    </form>
+  </header>
+
+  <div id="map"></div>
+
+  <div class="controls">
+    <div class="chip-row">
+      <span class="chip-label">반경</span>
+      <button class="chip" data-radius="500">500m</button>
+      <button class="chip" data-radius="1000">1km</button>
+      <button class="chip active" data-radius="2000">2km</button>
+      <button class="chip" data-radius="3000">3km</button>
+    </div>
+    <div class="chip-row">
+      <span class="chip-label">정렬</span>
+      <button class="chip active" data-sort="distance">거리순</button>
+      <button class="chip" data-sort="spots">빈자리 많은 순</button>
+      <button class="chip" data-sort="fee">요금 저렴한 순</button>
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <span id="status-text">주변 공영주차장을 불러오는 중...</span>
+    <span id="source-badge"></span>
+  </div>
+  <div id="warning-box" style="display:none;margin:0 12px 10px;padding:10px 12px;background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;color:#991b1b;font-size:12px;"></div>
+
+  <div class="list" id="lot-list"></div>
+
+  <!-- 설정 모달 -->
+  <div class="modal-backdrop" id="settings-modal">
+    <div class="modal">
+      <h2>⚙ 내비게이션 및 API 설정</h2>
+      <div class="field">
+        <label for="cfg-navi">기본 내비게이션 앱</label>
+        <select id="cfg-navi">
+          <option value="kakaonavi">카카오내비 (기본 추천)</option>
+          <option value="tmap">티맵 (TMAP)</option>
+          <option value="naver">네이버지도 내비</option>
+          <option value="kakaomap">카카오맵 길찾기</option>
+          <option value="google">구글지도</option>
+        </select>
+        <small>주차장 카드의 대표 길안내 버튼에 연결되는 내비게이션입니다.</small>
+      </div>
+      <div class="field">
+        <label for="cfg-seoul">서울열린데이터광장 API 키 (실시간 잔여면수)</label>
+        <input id="cfg-seoul" type="text" placeholder="data.seoul.go.kr 인증키 입력 (선택)" />
+        <small>서울 공영주차장 실시간 빈자리 수 조회에 사용됩니다.</small>
+      </div>
+      <div class="field">
+        <label for="cfg-public">공공데이터포털 서비스 키 (전국 공영주차장)</label>
+        <input id="cfg-public" type="text" placeholder="data.go.kr 전국주차장정보 인증키 입력 (선택)" />
+        <small>전국 공영주차장 위치·요금·총 주차면수 조회에 사용됩니다.</small>
+      </div>
+      <div class="field">
+        <label for="cfg-kakao">카카오 로컬 REST API 키 (목적지 검색 정확도 향상)</label>
+        <input id="cfg-kakao" type="text" placeholder="developers.kakao.com REST API 키 (선택)" />
+        <small>비워두어도 무료 OpenStreetMap 검색으로 목적지 탐색이 동작합니다.</small>
+      </div>
+      <div class="modal-btns">
+        <button class="btn-cancel" id="btn-cfg-cancel">취소</button>
+        <button class="btn-primary" id="btn-cfg-save">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const NAVI_LABELS = {
+      kakaonavi: "카카오내비 길안내",
+      tmap: "티맵 길안내",
+      naver: "네이버지도 길안내",
+      kakaomap: "카카오맵 길안내",
+      google: "구글지도 길안내",
+    };
+
+    const state = {
+      lat: 37.5663,
+      lng: 126.9779,
+      centerLabel: "서울시청",
+      radius: 2000,
+      sort: "distance",
+      config: { seoul_api_key: "", public_data_key: "", kakao_rest_key: "", default_navi: "kakaonavi" },
+      lots: [],
+    };
+
+    let map = null;
+    let centerMarker = null;
+    let lotMarkers = [];
+
+    function initMap() {
+      if (typeof L === "undefined") {
+        document.getElementById("map").innerHTML =
+          '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#475569;font-size:13px;">지도를 불러올 수 없습니다 (목록 및 내비게이션 연동은 정상 동작합니다)</div>';
+        return;
+      }
+      map = L.map("map", { zoomControl: true }).setView([state.lat, state.lng], 14);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap",
+      }).addTo(map);
+    }
+
+    function formatDist(m) {
+      return m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${Math.round(m)}m`;
+    }
+
+    function openNavigation(naviType, lot) {
+      const name = encodeURIComponent(lot.name);
+      const lat = lot.lat;
+      const lng = lot.lng;
+      const isAndroid = /Android/i.test(navigator.userAgent);
+
+      let url = "";
+      if (naviType === "kakaonavi") {
+        // 안드로이드에서는 Intent 스킴으로 카카오내비 앱 직접 실행 + 미설치 시 플레이스토어 연결
+        url = isAndroid
+          ? `intent://navigate?name=${name}&x=${lng}&y=${lat}&coord_type=wgs84#Intent;scheme=kakaonavi;package=com.locnall.KimGiSa;end`
+          : `https://map.kakao.com/link/to/${name},${lat},${lng}`;
+      } else if (naviType === "tmap") {
+        url = isAndroid
+          ? `intent://route?goalname=${name}&goalx=${lng}&goaly=${lat}#Intent;scheme=tmap;package=com.skt.tmap.ku;end`
+          : `tmap://route?goalname=${name}&goalx=${lng}&goaly=${lat}`;
+      } else if (naviType === "naver") {
+        url = isAndroid
+          ? `intent://navigation?dlat=${lat}&dlng=${lng}&dname=${name}&appname=parking.helper#Intent;scheme=nmap;package=com.nhn.android.nmap;end`
+          : `https://map.naver.com/v5/directions/-/${lng},${lat},${name}/-/car`;
+      } else if (naviType === "kakaomap") {
+        url = isAndroid
+          ? `intent://route?ep=${lat},${lng}&by=CAR#Intent;scheme=kakaomap;package=net.daum.android.map;end`
+          : `https://map.kakao.com/link/to/${name},${lat},${lng}`;
+      } else {
+        url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+      }
+      window.location.href = url;
+    }
+
+    function renderMapMarkers() {
+      if (!map) return;
+      if (centerMarker) map.removeLayer(centerMarker);
+      lotMarkers.forEach((m) => map.removeLayer(m));
+      lotMarkers = [];
+
+      centerMarker = L.circleMarker([state.lat, state.lng], {
+        radius: 8,
+        color: "#1d4ed8",
+        fillColor: "#3b82f6",
+        fillOpacity: 0.9,
+        weight: 3,
+      }).addTo(map).bindPopup(`<b>기준 위치</b><br/>${state.centerLabel}`);
+
+      const colorMap = { available: "#16a34a", limited: "#d97706", full: "#dc2626", unknown: "#64748b" };
+      state.lots.forEach((lot) => {
+        const bg = colorMap[lot.status] || "#64748b";
+        const text = lot.available_spots !== null ? `${lot.available_spots}` : "P";
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="pin-badge" style="width:30px;height:30px;background:${bg};">${text}</div>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+        });
+        const marker = L.marker([lot.lat, lot.lng], { icon })
+          .addTo(map)
+          .bindPopup(
+            `<b>${lot.name}</b><br/>` +
+            (lot.available_spots !== null ? `빈자리: ${lot.available_spots} / ${lot.total_spots}면<br/>` : `총 ${lot.total_spots}면<br/>`) +
+            `요금: ${lot.fee_summary}`
+          );
+        lotMarkers.push(marker);
+      });
+      map.setView([state.lat, state.lng], state.radius <= 1000 ? 15 : 14);
+    }
+
+    function renderLots() {
+      const container = document.getElementById("lot-list");
+      container.innerHTML = "";
+      if (!state.lots.length) {
+        const hint = state.isDemo
+          ? "현재 <b>데모 데이터</b> 상태입니다. 우측 상단 <b>⚙ 설정</b>에 서울열린데이터광장 API 키를 입력하면 창동역 등 서울 전역의 실제 공영주차장이 조회됩니다."
+          : `선택한 반경(${formatDist(state.radius)}) 이내에 등록된 공영주차장이 없습니다. 반경을 <b>1km~3km</b>로 넓혀보세요.`;
+        container.innerHTML = `<div class="card" style="text-align:center;color:#475569;line-height:1.6;">${hint}</div>`;
+        return;
+      }
+      const primaryNavi = state.config.default_navi || "kakaonavi";
+      const altNavis = ["kakaonavi", "tmap", "naver", "kakaomap"].filter((n) => n !== primaryNavi);
+      const shortNames = { kakaonavi: "카카오내비", tmap: "티맵", naver: "네이버", kakaomap: "카카오맵" };
+
+      state.lots.forEach((lot) => {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        let spotVal = "정보 없음";
+        let spotSub = `총 ${lot.total_spots}면`;
+        if (lot.available_spots !== null) {
+          spotVal = lot.available_spots === 0 ? "만차 (0면)" : `${lot.available_spots}면 가능`;
+          spotSub = `전체 ${lot.total_spots}면 · ${lot.updated_at || "실시간"}`;
+        }
+
+        const est1h = lot.estimated_1h_fee === 0 ? "1시간 무료" : `1시간 예상 ${lot.estimated_1h_fee.toLocaleString()}원`;
+
+        card.innerHTML = `
+          <div class="card-head">
+            <div class="lot-name">${lot.name}</div>
+            <div class="lot-dist">${formatDist(lot.distance_m)}</div>
+          </div>
+          <div class="lot-addr">${lot.address || "주소 정보 없음"}</div>
+          <div class="metrics">
+            <div class="metric-box">
+              <div class="metric-title">주차 가능 자리</div>
+              <div class="metric-val st-${lot.status}">${spotVal}</div>
+              <div class="metric-sub">${spotSub}</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-title">요금 정보</div>
+              <div class="metric-val">${est1h}</div>
+              <div class="metric-sub">${lot.fee_summary}</div>
+            </div>
+          </div>
+          <div class="hours">🕒 ${lot.operating_hours}</div>
+          <div class="navi-row">
+            <button class="btn-navi-main navi-${primaryNavi}" data-navi="${primaryNavi}">🧭 ${NAVI_LABELS[primaryNavi]}</button>
+            ${altNavis.map((n) => `<button class="btn-navi-sub" data-navi="${n}">${shortNames[n]}</button>`).join("")}
+          </div>
+        `;
+
+        card.querySelectorAll("button[data-navi]").forEach((btn) => {
+          btn.addEventListener("click", () => openNavigation(btn.dataset.navi, lot));
+        });
+        container.appendChild(card);
+      });
+    }
+
+    async function fetchParking() {
+      const statusEl = document.getElementById("status-text");
+      statusEl.textContent = `${state.centerLabel} 주변 공영주차장 조회 중...`;
+      try {
+        const url = `/api/parking?lat=${state.lat}&lng=${state.lng}&radius=${state.radius}&sort=${state.sort}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        state.lots = data.lots || [];
+        state.isDemo = Boolean(data.is_demo);
+        statusEl.textContent = `${state.centerLabel} 반경 ${formatDist(state.radius)} · ${data.count}곳`;
+        document.getElementById("source-badge").innerHTML = data.is_demo
+          ? '<span class="demo-pill">데모 데이터 (설정에서 API 키 입력)</span>'
+          : `<span class="demo-pill" style="background:#dcfce7;color:#166534;">${(data.sources || []).join(", ")}</span>`;
+        const warnEl = document.getElementById("warning-box");
+        if (data.warnings && data.warnings.length) {
+          warnEl.innerHTML = "⚠️ " + data.warnings.join("<br/>⚠️ ");
+          warnEl.style.display = "block";
+        } else {
+          warnEl.style.display = "none";
+        }
+        renderMapMarkers();
+        renderLots();
+      } catch (err) {
+        statusEl.textContent = "주차장 정보를 불러오지 못했습니다.";
+      }
+    }
+
+    async function loadConfig() {
+      try {
+        const res = await fetch("/api/config");
+        state.config = await res.json();
+      } catch (e) {}
+    }
+
+    function requestGps() {
+      if (!navigator.geolocation) {
+        alert("이 브라우저는 GPS 위치 기능을 지원하지 않습니다.");
+        return;
+      }
+      if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+        alert("안드로이드 보안 정책상 https:// 주소에서만 GPS가 동작합니다.\nRender 배포 주소(https://...onrender.com)로 접속해 주세요.");
+        return;
+      }
+
+      const statusEl = document.getElementById("status-text");
+      statusEl.textContent = "현재 위치(GPS) 확인 중...";
+
+      const onSuccess = (pos) => {
+        state.lat = pos.coords.latitude;
+        state.lng = pos.coords.longitude;
+        state.centerLabel = "현재 내 위치";
+        fetchParking();
+      };
+
+      const onFinalError = (err) => {
+        let msg = "현재 위치를 가져올 수 없습니다.";
+        if (err && err.code === 1) {
+          msg = "위치 권한이 차단되어 있습니다.\n크롬 주소창 왼쪽 아이콘 → [권한] → [위치 허용]을 켜고 다시 눌러주세요.";
+        } else if (err && err.code === 2) {
+          msg = "위치 정보를 확인할 수 없습니다.\n스마트폰 상단 바에서 [위치(GPS)]가 켜져 있는지 확인해 주세요.";
+        } else if (err && err.code === 3) {
+          msg = "실내에서 GPS 신호가 약해 시간이 초과되었습니다.\n잠시 후 다시 시도하거나 목적지를 검색해 주세요.";
+        }
+        alert(msg);
+        fetchParking();
+      };
+
+      // 1단계: 고정밀 GPS 시도 → 실내 타임아웃/신호약함 시 2단계: Wi-Fi·기지국 저전력 위치로 자동 폴백
+      navigator.geolocation.getCurrentPosition(
+        onSuccess,
+        (err) => {
+          if (err && (err.code === 2 || err.code === 3)) {
+            statusEl.textContent = "실내 GPS 신호 약함 — Wi-Fi/네트워크 위치로 재시도 중...";
+            navigator.geolocation.getCurrentPosition(
+              onSuccess,
+              onFinalError,
+              { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 }
+            );
+          } else {
+            onFinalError(err);
+          }
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+      );
+    }
+
+    async function runSearch() {
+      const inputEl = document.getElementById("dest-input");
+      const q = inputEl.value.trim();
+      const box = document.getElementById("search-results");
+      if (!q) { box.style.display = "none"; return; }
+      inputEl.blur();
+      box.innerHTML = '<div class="search-item"><div class="search-item-title">🔍 검색 중...</div></div>';
+      box.style.display = "block";
+      try {
+        const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const items = data.results || [];
+        if (!items.length) {
+          box.innerHTML = '<div class="search-item"><div class="search-item-title">검색 결과가 없습니다</div><div class="search-item-addr">역 이름·구/동 이름 등 짧은 키워드로 다시 검색해 보세요.</div></div>';
+          box.style.display = "block";
+          return;
+        }
+        box.innerHTML = items.map((it, i) => `
+          <div class="search-item" data-idx="${i}">
+            <div class="search-item-title">📍 ${it.name}</div>
+            <div class="search-item-addr">${it.address}</div>
+          </div>
+        `).join("");
+        box.style.display = "block";
+        box.querySelectorAll(".search-item[data-idx]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const picked = items[Number(el.dataset.idx)];
+            state.lat = picked.lat;
+            state.lng = picked.lng;
+            state.centerLabel = picked.name;
+            inputEl.value = picked.name;
+            box.style.display = "none";
+            fetchParking();
+          });
+        });
+      } catch (err) {
+        box.innerHTML = '<div class="search-item"><div class="search-item-title">검색 연결 오류</div><div class="search-item-addr">잠시 후 다시 시도해 주세요.</div></div>';
+        box.style.display = "block";
+      }
+    }
+
+    // 이벤트 바인딩
+    document.getElementById("btn-gps").addEventListener("click", requestGps);
+    document.getElementById("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSearch();
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".search-row")) {
+        document.getElementById("search-results").style.display = "none";
+      }
+    });
+
+    document.querySelectorAll(".chip[data-radius]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".chip[data-radius]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.radius = Number(btn.dataset.radius);
+        fetchParking();
+      });
+    });
+
+    document.querySelectorAll(".chip[data-sort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".chip[data-sort]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.sort = btn.dataset.sort;
+        fetchParking();
+      });
+    });
+
+    // 설정 모달
+    const modal = document.getElementById("settings-modal");
+    document.getElementById("btn-settings").addEventListener("click", () => {
+      document.getElementById("cfg-navi").value = state.config.default_navi || "kakaonavi";
+      document.getElementById("cfg-seoul").value = state.config.seoul_api_key || "";
+      document.getElementById("cfg-public").value = state.config.public_data_key || "";
+      document.getElementById("cfg-kakao").value = state.config.kakao_rest_key || "";
+      modal.style.display = "flex";
+    });
+    document.getElementById("btn-cfg-cancel").addEventListener("click", () => {
+      modal.style.display = "none";
+    });
+    document.getElementById("btn-cfg-save").addEventListener("click", async () => {
+      const payload = {
+        default_navi: document.getElementById("cfg-navi").value,
+        seoul_api_key: document.getElementById("cfg-seoul").value.trim(),
+        public_data_key: document.getElementById("cfg-public").value.trim(),
+        kakao_rest_key: document.getElementById("cfg-kakao").value.trim(),
+      };
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.config) state.config = data.config;
+      modal.style.display = "none";
+      fetchParking();
+    });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    (async () => {
+      initMap();
+      await loadConfig();
+      await fetchParking();
+    })();
+  </script>
+</body>
+</html>

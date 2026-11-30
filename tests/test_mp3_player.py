@@ -191,6 +191,19 @@ class Mp3PlayerAppTests(unittest.TestCase):
             self.assertTrue(session_file.exists())
             self.assertGreaterEqual(backend.closed_count, 1)
 
+    def test_all_manage_buttons_fit_inside_default_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tk_root = tk.Tk()
+            tk_root.withdraw()
+            app = Mp3PlayerApp(
+                tk_root,
+                backend=FakeAudioBackend(),
+                session_file=Path(tmp) / "session.json",
+            )
+            tk_root.update_idletasks()
+            self.assertLessEqual(tk_root.winfo_reqwidth(), tk_root.winfo_width())
+            app.on_close()
+
 
 class IconAndShortcutTests(unittest.TestCase):
     def test_build_ico_bytes_has_valid_header_and_four_frames(self) -> None:

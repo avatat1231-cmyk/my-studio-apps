@@ -172,3 +172,4 @@ def ensure_icon(path: Path | None = None) -> Path:
 if __name__ == "__main__":
     out = ensure_icon()
     print(f"아이콘 생성 완료: {out}")
+
