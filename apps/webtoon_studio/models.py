@@ -181,6 +181,10 @@ class WebtoonProject:
     section_count: int = 4
     output_color_mode: str = "color"  # color | grayscale | bw_ink
     output_stage: str = "auto"  # auto | conti | sketch | lineart | color
+    series_dir: str = ""
+    episode_number: int = 1
+    ip_adapter_enabled: bool = True
+    ip_adapter_scale: float = 0.60
 
     def get_sections(self, count: int | None = None) -> list[dict]:
         """전체 컷을 4개(기·승·전·결) ~ 6개 영역으로 균등 분할해 반환합니다."""
@@ -414,6 +418,10 @@ class WebtoonProject:
             section_count=max(4, min(6, int(data.get("section_count", 4) or 4))),
             output_color_mode=str(data.get("output_color_mode") or "color"),
             output_stage=str(data.get("output_stage") or "auto"),
+            series_dir=str(data.get("series_dir") or ""),
+            episode_number=max(1, int(data.get("episode_number", 1) or 1)),
+            ip_adapter_enabled=bool(data.get("ip_adapter_enabled", True)),
+            ip_adapter_scale=float(data.get("ip_adapter_scale", 0.60) or 0.60),
         )
 
     def save(self, path: Path | str) -> Path:

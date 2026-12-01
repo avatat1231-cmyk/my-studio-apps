@@ -559,9 +559,11 @@ def _generate_image_local_rtx(
     output_path: Path,
     *,
     target_size: tuple[int, int],
-    model_id: str = "stabilityai/sdxl-turbo",
+    model_id: str = "cagliostrolab/animagine-xl-3.1",
     init_image: Path | str | None = None,
     strength: float = 0.55,
+    ip_adapter_image: Path | str | None = None,
+    ip_adapter_scale: float = 0.60,
 ) -> Path:
     if not APPLIO_PYTHON.exists() or not LOCAL_SD_WORKER.exists():
         raise RuntimeError("로컬 RTX GPU 이미지 생성 워커를 찾을 수 없습니다.")
@@ -582,6 +584,8 @@ def _generate_image_local_rtx(
     ]
     if init_image and Path(init_image).exists():
         cmd.extend(["--init-image", str(init_image), "--strength", f"{strength:.2f}"])
+    if ip_adapter_image and Path(ip_adapter_image).exists():
+        cmd.extend(["--ip-adapter-image", str(ip_adapter_image), "--ip-adapter-scale", f"{ip_adapter_scale:.2f}"])
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
@@ -780,6 +784,8 @@ def generate_panels_batch_local_rtx(
     target_size: tuple[int, int] = (720, 1280),
     character_desc: str = "",
     character_gender: str = "",
+    character_face_ref: Path | str | None = None,
+    ip_adapter_scale: float = 0.60,
     source_image: Path | str | None = None,
     style_refs: Sequence[Path | str] = (),
     local_sd_model: str = "cagliostrolab/animagine-xl-3.1",
@@ -799,6 +805,7 @@ def generate_panels_batch_local_rtx(
     gen_paths: list[Path] = []
     w, h = target_size
     gen_stage: StageName = only_stage or "color"
+    valid_face_ref = str(character_face_ref) if (character_face_ref and Path(character_face_ref).exists()) else ""
 
     base_neg = (
         "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, "
@@ -825,6 +832,8 @@ def generate_panels_batch_local_rtx(
                 "height": h,
                 "init_image": str(source_image) if (source_image and Path(source_image).exists()) else "",
                 "strength": 0.65,
+                "ip_adapter_image": valid_face_ref,
+                "ip_adapter_scale": ip_adapter_scale,
                 "seed": 1000 + p.index * 37,
             }
         )
@@ -980,11 +989,12 @@ def generate_stage_artwork(
             target_size=target_size,
         )
 
-    # 2) 로컬 RTX 5060 Ti Diffusers 경로
+    # 2) 로컬 RTX 5060 Ti Diffusers 경로 (+ IP-Adapter 캐릭터 얼굴 고정)
     if effective == "local_rtx":
         if status_cb:
             status_cb(f"로컬 RTX 5060 Ti GPU로 [{stage}] 단계 웹툰 그림을 생성하는 중...")
         init_img = prev_stage_image or source_image
+        face_ref = next((cr for cr in character_refs if str(cr) and Path(cr).exists()), None)
         rtx_prompt, _extra_neg = build_local_webtoon_prompt(
             prompt,
             art_style=art_style,
@@ -998,6 +1008,7 @@ def generate_stage_artwork(
             model_id=local_sd_model,
             init_image=init_img,
             strength=0.45 if prev_stage_image else 0.65,
+            ip_adapter_image=face_ref,
         )
 
     # 3) 로컬 고속 웹툰 스타일러 (사진→웹툰 4단계 변환 또는 스토리보드 시안 즉시 렌더링)

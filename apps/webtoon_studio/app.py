@@ -14,6 +14,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -70,6 +71,14 @@ from apps.webtoon_studio.models import (
     SpeechBubble,
     StageName,
     WebtoonProject,
+)
+from apps.webtoon_studio.series import (
+    create_next_episode,
+    create_series_from_project,
+    export_series_omnibus_pdf,
+    list_all_series,
+    list_series_episodes,
+    sync_project_to_bible,
 )
 from apps.webtoon_studio.stylizer import (
     export_slides_16_9,
@@ -234,6 +243,166 @@ class _TimelineHistoryDialog(QDialog):
         self.accept()
 
 
+class _SeriesManagerDialog(QDialog):
+    """장편(1~120화+) 시리즈 바이블 & 회차 목록 관리 및 단행본 합본 PDF 내보내기 창."""
+
+    def __init__(self, current_project: WebtoonProject, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("📚 시리즈 · 회차 통합 관리 (마스터 캐릭터/배경 공유)")
+        self.resize(840, 480)
+        self._current_project = current_project
+        self._series_items: list[tuple] = []
+        self._episodes: list[dict] = []
+        self.opened_episode_path: Path | None = None
+
+        root = QVBoxLayout(self)
+        tip = QLabel(
+            "• 1화~120화 장편을 하나의 시리즈로 묶어 마스터 캐릭터·배경·화풍·무드보드를 자동 공유합니다.\n"
+            "• [+ 다음 화 만들기]를 누르면 이전 화의 캐릭터 시트(얼굴 고정 포함)가 100% 자동 상속됩니다."
+        )
+        tip.setStyleSheet("color: #334155; font-size: 12px;")
+        root.addWidget(tip)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # 좌측: 시리즈 목록
+        left = QGroupBox("작품(시리즈) 목록")
+        lv = QVBoxLayout(left)
+        self.series_list = QListWidget()
+        self.series_list.currentRowChanged.connect(self._on_series_selected)
+        lv.addWidget(self.series_list, 1)
+        btn_bind = QPushButton("➕ 현재 작업을 새 시리즈로 묶기")
+        btn_bind.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold;")
+        btn_bind.clicked.connect(self._create_series_now)
+        lv.addWidget(btn_bind)
+        splitter.addWidget(left)
+
+        # 우측: 회차 목록
+        right = QGroupBox("회차 목록 (1화 ~ 120화+)")
+        rv = QVBoxLayout(right)
+        self.ep_list = QListWidget()
+        self.ep_list.itemDoubleClicked.connect(lambda _item: self._open_selected_ep())
+        rv.addWidget(self.ep_list, 1)
+
+        ep_btns = QHBoxLayout()
+        btn_open_ep = QPushButton("📂 선택 회차 열기")
+        btn_open_ep.setStyleSheet("background: #2563eb; color: #ffffff; font-weight: bold;")
+        btn_open_ep.clicked.connect(self._open_selected_ep)
+
+        btn_next_ep = QPushButton("➕ 다음 화 만들기 (마스터 상속)")
+        btn_next_ep.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: bold;")
+        btn_next_ep.clicked.connect(self._make_next_ep)
+
+        btn_omnibus = QPushButton("📕 전체 회차 단행본 PDF")
+        btn_omnibus.setStyleSheet("background: #7c3aed; color: #ffffff; font-weight: bold;")
+        btn_omnibus.clicked.connect(self._export_omnibus)
+
+        ep_btns.addWidget(btn_open_ep)
+        ep_btns.addWidget(btn_next_ep, 1)
+        ep_btns.addWidget(btn_omnibus)
+        rv.addLayout(ep_btns)
+        splitter.addWidget(right)
+        splitter.setSizes([280, 520])
+        root.addWidget(splitter, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch()
+        btn_close = QPushButton("닫기")
+        btn_close.clicked.connect(self.reject)
+        close_row.addWidget(btn_close)
+        root.addLayout(close_row)
+
+        self._reload_series()
+
+    def _reload_series(self) -> None:
+        self._series_items = list_all_series()
+        self.series_list.clear()
+        for bible, sdir in self._series_items:
+            eps = list_series_episodes(sdir)
+            self.series_list.addItem(f"📚 {bible.series_title} ({len(eps)}화 · 인물 {len(bible.characters)}명)")
+        if self._series_items:
+            self.series_list.setCurrentRow(0)
+
+    def _selected_series_dir(self) -> Path | None:
+        row = self.series_list.currentRow()
+        if 0 <= row < len(self._series_items):
+            return self._series_items[row][1]
+        return None
+
+    def _on_series_selected(self, row: int) -> None:
+        self.ep_list.clear()
+        if row < 0 or row >= len(self._series_items):
+            self._episodes = []
+            return
+        _bible, sdir = self._series_items[row]
+        self._episodes = list_series_episodes(sdir)
+        for ep in self._episodes:
+            mark = "✓" if (ep["total_panels"] > 0 and ep["done_color"] >= ep["total_panels"]) else ("●" if ep["done_color"] > 0 else "○")
+            self.ep_list.addItem(
+                f"{mark} 제{ep['episode_number']:03d}화 — {ep['title']}  (채색 {ep['done_color']}/{ep['total_panels']}컷)"
+            )
+
+    def _create_series_now(self) -> None:
+        default_name = self._current_project.title.split("제")[0].strip() or "새 웹툰 시리즈"
+        name, ok = QInputDialog.getText(self, "새 시리즈 만들기", "시리즈(작품) 제목을 입력하세요:", text=default_name)
+        if not ok or not name.strip():
+            return
+        _bible, _sdir, _proj, ep_path = create_series_from_project(name.strip(), self._current_project)
+        self._reload_series()
+        QMessageBox.information(
+            self,
+            "시리즈 생성 완료",
+            f"'{name.strip()}' 시리즈 마스터 설정집과 제001화를 생성했습니다.\n이제 [+ 다음 화 만들기]로 2화~120화를 이어갈 수 있습니다.",
+        )
+        self.opened_episode_path = ep_path
+        self.accept()
+
+    def _open_selected_ep(self) -> None:
+        row = self.ep_list.currentRow()
+        if row < 0 or row >= len(self._episodes):
+            QMessageBox.information(self, "회차 선택", "열어볼 회차를 먼저 선택해 주세요.")
+            return
+        self.opened_episode_path = Path(self._episodes[row]["path"])
+        self.accept()
+
+    def _make_next_ep(self) -> None:
+        sdir = self._selected_series_dir()
+        if sdir is None:
+            QMessageBox.information(self, "시리즈 선택", "먼저 좌측에서 시리즈를 선택하거나 새로 만들어 주세요.")
+            return
+        proj, ep_path = create_next_episode(sdir)
+        self.opened_episode_path = ep_path
+        QMessageBox.information(
+            self,
+            "다음 화 생성 완료",
+            f"제{proj.episode_number:03d}화가 생성되었습니다!\n마스터 캐릭터({len(proj.characters)}명)·배경·화풍·얼굴 고정 설정이 자동 상속되었습니다.",
+        )
+        self.accept()
+
+    def _export_omnibus(self) -> None:
+        sdir = self._selected_series_dir()
+        if sdir is None or not self._episodes:
+            return
+        bible = self._series_items[self.series_list.currentRow()][0]
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "단행본 합본 PDF 저장",
+            f"{bible.series_title}_합본.pdf",
+            "PDF 문서 (*.pdf)",
+        )
+        if not path:
+            return
+        ep_paths = [e["path"] for e in self._episodes]
+        saved = export_series_omnibus_pdf(
+            ep_paths,
+            path,
+            title=bible.series_title,
+            manga_80s_layout=(bible.aspect_preset == "manga_print_80s"),
+            color_mode=bible.output_color_mode,
+        )
+        QMessageBox.information(self, "단행본 내보내기 완료", f"총 {len(ep_paths)}개 회차를 묶어 저장했습니다:\n{saved}")
+
+
 class WebtoonStudioWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -270,9 +439,13 @@ class WebtoonStudioWindow(QMainWindow):
         root.setSpacing(8)
         root.setContentsMargins(12, 10, 12, 10)
 
-        # 상단 프로젝트 / AI 엔진 / 화풍 공용 바
+        # 상단 프로젝트 / 시리즈 / AI 엔진 / 화풍 공용 바
         top_bar = QHBoxLayout()
-        btn_new = QPushButton("새 프로젝트")
+        btn_series = QPushButton("📚 시리즈/회차")
+        btn_series.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold;")
+        btn_series.setToolTip("1~120화 장편 시리즈 마스터 설정집·회차 관리·다음 화 자동 상속·단행본 PDF")
+        btn_series.clicked.connect(self._open_series_manager)
+        btn_new = QPushButton("새 작업")
         btn_new.clicked.connect(self._new_project)
         btn_open = QPushButton("열기...")
         btn_open.clicked.connect(self._open_project)
@@ -303,6 +476,7 @@ class WebtoonStudioWindow(QMainWindow):
         btn_api = QPushButton("🔑 API/GPU 설정")
         btn_api.clicked.connect(self._open_api_dialog)
 
+        top_bar.addWidget(btn_series)
         top_bar.addWidget(btn_new)
         top_bar.addWidget(btn_open)
         top_bar.addWidget(btn_save)
@@ -579,9 +753,32 @@ class WebtoonStudioWindow(QMainWindow):
 
         self.char_preview = QLabel("캐릭터 시트 미리보기")
         self.char_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.char_preview.setMinimumHeight(240)
+        self.char_preview.setMinimumHeight(220)
         self.char_preview.setStyleSheet("background: #f1f5f9; border: 1px dashed #cbd5e1; border-radius: 6px;")
         cv.addWidget(self.char_preview, 1)
+
+        # RTX 5060 Ti 로컬 IP-Adapter 얼굴 고정 + 시리즈 마스터 동기화 바
+        ip_row = QHBoxLayout()
+        self.cb_ip_adapter = QCheckBox("🔒 RTX 얼굴 고정 (IP-Adapter)")
+        self.cb_ip_adapter.setChecked(True)
+        self.cb_ip_adapter.setToolTip(
+            "캐릭터 시트 이미지를 참조해 RTX 5060 Ti 로컬 작화 시 모든 컷에서 동일 얼굴·의상을 유지합니다."
+        )
+        self.cb_ip_adapter.toggled.connect(self._on_ip_adapter_changed)
+        self.ip_scale_spin = QDoubleSpinBox()
+        self.ip_scale_spin.setRange(0.25, 0.90)
+        self.ip_scale_spin.setSingleStep(0.05)
+        self.ip_scale_spin.setValue(0.60)
+        self.ip_scale_spin.setToolTip("얼굴 고정 강도 (추천: 0.55~0.65)")
+        self.ip_scale_spin.valueChanged.connect(self._on_ip_adapter_changed)
+        btn_sync_bible = QPushButton("🔄 시리즈 마스터 동기화")
+        btn_sync_bible.setToolTip("현재 캐릭터·배경 시트를 시리즈 전체(1~120화)에 공유합니다.")
+        btn_sync_bible.clicked.connect(self._sync_to_series_bible)
+        ip_row.addWidget(self.cb_ip_adapter)
+        ip_row.addWidget(QLabel("강도:"))
+        ip_row.addWidget(self.ip_scale_spin)
+        ip_row.addWidget(btn_sync_bible)
+        cv.addLayout(ip_row)
         splitter.addWidget(char_box)
 
         # 우측: 배경 디자인
@@ -1029,6 +1226,41 @@ class WebtoonStudioWindow(QMainWindow):
             save_studio_settings(self._settings)
             self.status_lbl.setText("AI 엔진 및 API 키 설정이 저장되었습니다.")
 
+    def _open_series_manager(self) -> None:
+        self._sync_project_meta_from_ui()
+        dlg = _SeriesManagerDialog(self._project, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.opened_episode_path:
+            try:
+                self._project = WebtoonProject.load(dlg.opened_episode_path)
+                self._project_path = dlg.opened_episode_path
+                self._settings["last_project_path"] = str(self._project_path)
+                save_studio_settings(self._settings)
+                self._refresh_all_views()
+                self.status_lbl.setText(
+                    f"시리즈 회차 열림: {self._project.title} (제{self._project.episode_number:03d}화)"
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "회차 열기 실패", str(exc))
+
+    def _on_ip_adapter_changed(self) -> None:
+        if self._syncing_ui:
+            return
+        self._project.ip_adapter_enabled = self.cb_ip_adapter.isChecked()
+        self._project.ip_adapter_scale = float(self.ip_scale_spin.value())
+
+    def _sync_to_series_bible(self) -> None:
+        if not self._project.series_dir or not Path(self._project.series_dir).exists():
+            QMessageBox.information(
+                self,
+                "시리즈 연결 필요",
+                "먼저 상단 [📚 시리즈/회차] 버튼에서 현재 작업을 시리즈로 묶어 주세요.",
+            )
+            return
+        bible = sync_project_to_bible(self._project)
+        self.status_lbl.setText(
+            f"🔄 시리즈 마스터 '{bible.series_title}' 동기화 완료 (인물 {len(bible.characters)}명 · 배경 {len(bible.backgrounds)}개)"
+        )
+
     def _new_project(self) -> None:
         self._project = WebtoonProject()
         self._project_path = None
@@ -1412,6 +1644,11 @@ class WebtoonStudioWindow(QMainWindow):
             if effective == "local_rtx":
                 char_desc = " ".join(f"{c.name} {c.appearance}" for c in proj.characters[:2])
                 char_gender = proj.characters[0].gender if proj.characters else ""
+                face_ref = (
+                    next((c.image_path for c in proj.characters if c.image_path and Path(c.image_path).exists()), None)
+                    if proj.ip_adapter_enabled
+                    else None
+                )
                 generate_panels_batch_local_rtx(
                     proj.panels,
                     out_dir,
@@ -1419,6 +1656,8 @@ class WebtoonStudioWindow(QMainWindow):
                     target_size=target_size,
                     character_desc=char_desc,
                     character_gender=char_gender,
+                    character_face_ref=face_ref,
+                    ip_adapter_scale=proj.ip_adapter_scale,
                     source_image=proj.source_image_path or None,
                     style_refs=proj.style_ref_images,
                     local_sd_model=local_model,
@@ -1852,6 +2091,11 @@ class WebtoonStudioWindow(QMainWindow):
             if effective == "local_rtx":
                 char_desc = " ".join(f"{c.name} {c.appearance}" for c in self._project.characters[:2])
                 char_gender = self._project.characters[0].gender if self._project.characters else ""
+                face_ref = (
+                    char_refs[0]
+                    if (self._project.ip_adapter_enabled and char_refs)
+                    else None
+                )
                 generate_panels_batch_local_rtx(
                     targets,
                     out_dir,
@@ -1859,6 +2103,8 @@ class WebtoonStudioWindow(QMainWindow):
                     target_size=target_size,
                     character_desc=char_desc,
                     character_gender=char_gender,
+                    character_face_ref=face_ref,
+                    ip_adapter_scale=self._project.ip_adapter_scale,
                     source_image=self._project.source_image_path or None,
                     style_refs=self._project.style_ref_images,
                     local_sd_model=local_model,
@@ -2213,6 +2459,8 @@ class WebtoonStudioWindow(QMainWindow):
         cmi = self.color_mode_combo.findData(self._project.output_color_mode)
         if cmi >= 0:
             self.color_mode_combo.setCurrentIndex(cmi)
+        self.cb_ip_adapter.setChecked(self._project.ip_adapter_enabled)
+        self.ip_scale_spin.setValue(self._project.ip_adapter_scale)
         self._syncing_ui = False
         self._refresh_moodboard_label()
         self._refresh_design_lists()

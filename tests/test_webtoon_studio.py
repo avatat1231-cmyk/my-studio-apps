@@ -343,6 +343,72 @@ class WebtoonStudioTests(unittest.TestCase):
             arr_bp = np.array(bw_panel)
             self.assertTrue(np.array_equal(arr_bp[:, :, 0], arr_bp[:, :, 2]))
 
+    def test_series_bible_multi_episode_inheritance_and_omnibus_pdf(self) -> None:
+        from apps.webtoon_studio.series import (
+            create_next_episode,
+            create_series_from_project,
+            export_series_omnibus_pdf,
+            list_series_episodes,
+            sync_project_to_bible,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            char_sheet = _make_sample_photo(root / "minsoo_sheet.png")
+            ep1 = plan_webtoon_project(
+                "오전 6시 20분, 강민수 대리가 반지하 방에서 눈을 떴다.",
+                input_mode="novel",
+                art_style="korean_webtoon",
+                aspect_preset="manga_print_80s",
+                panel_count=2,
+                engine_mode="local_fast",
+            )
+            ep1.characters[0].name = "강민수"
+            ep1.characters[0].gender = "male"
+            ep1.characters[0].image_path = str(char_sheet)
+
+            bible, sdir, saved_ep1, ep1_path = create_series_from_project(
+                "초지능 AI가 사주를 봐줌",
+                ep1,
+                root_dir=root / "series",
+            )
+            self.assertEqual(bible.series_title, "초지능 AI가 사주를 봐줌")
+            self.assertTrue(ep1_path.exists())
+
+            # 제2화 자동 생성 -> 제1화의 마스터 캐릭터 시트(얼굴 고정 포함)·규격·화풍 100% 상속 검증
+            ep2, ep2_path = create_next_episode(sdir)
+            self.assertEqual(ep2.episode_number, 2)
+            self.assertEqual(ep2.aspect_preset, "manga_print_80s")
+            self.assertEqual(ep2.characters[0].name, "강민수")
+            self.assertEqual(ep2.characters[0].image_path, str(char_sheet))
+
+            # 제2화에 새 인물 추가 후 마스터 동기화 -> 제3화에서 자동 상속 검증
+            from apps.webtoon_studio.models import CharacterSheet
+
+            ep2.characters.append(CharacterSheet(name="서연우", role="조연", gender="female"))
+            ep2.panels = ep1.panels
+            ep2.save(ep2_path)
+            sync_project_to_bible(ep2, sdir)
+
+            ep3, _ep3_path = create_next_episode(sdir)
+            self.assertIn("서연우", [c.name for c in ep3.characters])
+
+            eps = list_series_episodes(sdir)
+            self.assertEqual(len(eps), 3)
+
+            # 제1화 + 제2화 단행본 합본 PDF 내보내기 (총 4컷 -> 80년대 4컷/페이지 = 1페이지 A4)
+            omni_pdf = export_series_omnibus_pdf(
+                [ep1_path, ep2_path],
+                root / "omnibus_vol1.pdf",
+                title="초지능 AI가 사주를 봐줌 1권",
+                manga_80s_layout=True,
+                color_mode="grayscale",
+            )
+            self.assertTrue(omni_pdf.exists())
+            doc = pymupdf.open(str(omni_pdf))
+            self.assertEqual(len(doc), 1)
+            doc.close()
+
 
 if __name__ == "__main__":
     unittest.main()
