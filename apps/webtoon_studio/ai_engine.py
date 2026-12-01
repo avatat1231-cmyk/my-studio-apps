@@ -124,26 +124,195 @@ def check_local_rtx_diffusers_status() -> dict:
 
 
 # ----------------------------------------------------------------------
-# 1. 스토리 · 캐릭터 · 배경 · 콘티 자동 기획 (Gemini + 오프라인 한국어 파서)
+# 0. 시대 배경 자동 감지 & 고전/학술 PDF 원고 정제
 # ----------------------------------------------------------------------
-def extract_characters_from_korean_novel(text: str) -> list[CharacterSheet]:
-    """한국어 소설 원고에서 등장인물 이름·직함·성별·역할을 자동으로 분석해 CharacterSheet 목록을 생성합니다."""
+HISTORICAL_MODERN_BLOCK_NEG = (
+    "modern, contemporary, suit, necktie, dress shirt, t-shirt, jeans, sneakers, glasses, "
+    "skyscraper, apartment, office, car, truck, bus, smartphone, phone, computer, monitor, tv, "
+    "neon, electric light, asphalt road, cityscape, modern building, wristwatch"
+)
+
+ERA_PROFILES: dict[str, dict[str, str]] = {
+    "historical_ming": {
+        "key": "historical_ming",
+        "label_ko": "고전 명나라·중국 사극",
+        "style_tags": (
+            "Ming dynasty historical East Asian classical novel illustration, "
+            "traditional Ming dynasty silk hanfu robes, classical wooden tiled-roof architecture, "
+            "traditional lanterns and misty mountain ink atmosphere"
+        ),
+        "male_char_tags": (
+            "1boy, solo, traditional East Asian scholar in Ming dynasty silk hanfu robe, "
+            "traditional topknot hair with classical scholar guan hat, dignified classical expression"
+        ),
+        "female_char_tags": (
+            "1girl, solo, elegant traditional East Asian lady in Ming dynasty silk hanfu dress, "
+            "traditional pinned hair with ornate hairpin, graceful classical demeanor"
+        ),
+        "neutral_char_tags": "traditional East Asian figure in Ming dynasty hanfu silk robe, classical period attire",
+        "default_bg_tags": (
+            "traditional Ming dynasty wooden house and courtyard pavilion, curved tiled roof, "
+            "bamboo grove, misty mountains, warm traditional lantern lighting"
+        ),
+        "negative_block_tags": HISTORICAL_MODERN_BLOCK_NEG,
+        "gemini_rule": (
+            "필수 시대 배경: 고전 명나라·중국 사극(Ming Dynasty). "
+            "모든 등장인물은 반드시 명나라 전통 한푸(hanfu)/도포/관모/비녀 등 고전 복식을 입고, "
+            "배경과 소품도 반드시 초옥·기와집·누각·사찰·궁궐·산수·가마·말·서찰·등불 등 고전 시대에 맞게 영어로 묘사하라. "
+            "절대로 양복·넥타이·와이셔츠·청바지·스마트폰·아파트·자동차·현대 건물 등 현대 요소를 넣지 마라."
+        ),
+    },
+    "historical_joseon": {
+        "key": "historical_joseon",
+        "label_ko": "고전 조선·한국 사극",
+        "style_tags": (
+            "Joseon dynasty historical Korean manhwa illustration, "
+            "traditional Korean hanbok and gat hat, classical hanok tiled-roof architecture, "
+            "pine trees and warm paper sliding door atmosphere"
+        ),
+        "male_char_tags": (
+            "1boy, solo, traditional Joseon Korean scholar in silk hanbok dopo robe and black gat hat, "
+            "dignified historical expression"
+        ),
+        "female_char_tags": (
+            "1girl, solo, elegant Joseon Korean lady in traditional silk hanbok chima jeogori, "
+            "traditional braided hair with binyeo hairpin"
+        ),
+        "neutral_char_tags": "traditional Joseon Korean figure in historical hanbok clothing",
+        "default_bg_tags": (
+            "traditional Joseon Korean hanok wooden courtyard, curved tiled roof, pine trees, "
+            "stone wall, soft atmospheric historical lighting"
+        ),
+        "negative_block_tags": HISTORICAL_MODERN_BLOCK_NEG,
+        "gemini_rule": (
+            "필수 시대 배경: 고전 조선·한국 사극(Joseon Dynasty). "
+            "모든 등장인물은 반드시 조선시대 한복·도포·갓·비녀 등 전통 복식을 입고, "
+            "배경과 소품도 한옥·기와집·초가·서당·관아·산수·가마 등 조선시대에 맞게 영어로 묘사하라. "
+            "절대로 현대 의상·현대 건물·스마트폰·자동차를 넣지 마라."
+        ),
+    },
+    "modern": {
+        "key": "modern",
+        "label_ko": "현대극",
+        "style_tags": "modern contemporary Korean webtoon setting, realistic urban lighting",
+        "male_char_tags": "1boy, solo, handsome Korean man, short neat black hair, realistic modern Korean webtoon male protagonist",
+        "female_char_tags": "1girl, solo, pretty Korean woman, modern Korean webtoon female protagonist",
+        "neutral_char_tags": "Korean character, neat contemporary modern outfit, expressive face",
+        "default_bg_tags": "modern Korean interior and city street atmosphere, cinematic lighting",
+        "negative_block_tags": "fantasy armor, medieval sword, magic, monster, demon, ancient robe",
+        "gemini_rule": (
+            "시대 배경: 현대극. 현대 의상과 현대 배경을 자연스럽게 묘사하고, "
+            "절대로 판타지 갑옷·칼·괴물·마법·고대 의상 같은 단어를 넣지 마라."
+        ),
+    },
+    "scifi_fantasy": {
+        "key": "scifi_fantasy",
+        "label_ko": "판타지 / SF / 무협",
+        "style_tags": "cinematic Korean fantasy and sci-fi manhwa world, atmospheric epic lighting",
+        "male_char_tags": "1boy, solo, charismatic fantasy manhwa male protagonist, detailed stylized outfit",
+        "female_char_tags": "1girl, solo, charismatic fantasy manhwa female protagonist, detailed stylized outfit",
+        "neutral_char_tags": "fantasy manhwa character, detailed stylized outfit",
+        "default_bg_tags": "epic fantasy landscape, dramatic atmospheric lighting",
+        "negative_block_tags": "",
+        "gemini_rule": "시대 배경: 판타지/SF/무협 세계관에 맞는 의상과 배경을 생생하게 영어로 묘사하라.",
+    },
+}
+
+_MING_ERA_KWS = (
+    "대명", "명나라", "희종", "황제", "천자", "금능", "남경", "북경", "중원",
+    "승상", "시랑", "한림", "태자", "황후", "어전", "장원", "과거", "상공",
+    "처사", "소저", "공자", "초옥", "쌍용사", "금불암", "노승", "불전", "선녀", "신선", "상제",
+)
+_JOSEON_ERA_KWS = (
+    "조선", "한양", "임금", "사또", "양반", "선비", "서당", "기생", "한복",
+    "초가", "기와집", "어사", "마님", "도령", "아씨", "대감", "고을", "관아",
+)
+_MODERN_ERA_KWS = (
+    "스마트폰", "휴대폰", "회사", "사무실", "대리", "과장", "팀장", "부장",
+    "아파트", "반지하", "자동차", "트럭", "지하철", "컴퓨터", "모니터", "TV", "뉴스", "넥타이", "와이셔츠", "서울", "강남",
+)
+_FANTASY_ERA_KWS = (
+    "마법", "던전", "드래곤", "엘프", "우주선", "안드로이드", "사이보그", "마왕", "용사", "성좌", "헌터",
+)
+
+
+def clean_novel_text(text: str) -> str:
+    """메타데이터 헤더, 학술 각주(1) 어휘 : 풀이), PDF 쪽 번호·러닝헤더를 깔끔히 제거합니다."""
     cleaned = strip_novel_metadata_header(text)
     if not cleaned:
-        return [CharacterSheet(name="주인공", role="주인공")]
+        return ""
+    out_lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            out_lines.append("")
+            continue
+        # 학술본 러닝헤더/쪽번호 제거 (예: "II〈설홍전〉현대어역 31", "K.〈설홍전〉현대어역", "— 12 —")
+        if re.match(r"^[IVXKL\d.\s]*[〈<《\[][^〉>》\]]+[〉>》\]].*현대어역(?:\s*\d+)?$", line):
+            continue
+        if re.match(r"^[-—–\s]*\d{1,4}[-—–\s]*$", line):
+            continue
+        # 학술 각주 제거 (예: "1）선영향화先坐香火 : 조상들의...", "2) 척포尺布 : 한 자쯤...", "3) 上苦상고 - 큰 고생")
+        if re.match(r"^\d{1,3}\s*[)）]\s*.{1,36}\s*[:\-■•·.]\s*.+$", line):
+            continue
+        out_lines.append(line)
+    # 3줄 이상 연속 빈 줄 정리
+    joined = "\n".join(out_lines)
+    joined = re.sub(r"\n{3,}", "\n\n", joined).strip()
+    return joined
+
+
+def detect_story_era(text: str, override: str = "auto") -> dict[str, str]:
+    """소설 원고의 시대 배경(명나라 고전 / 조선 사극 / 현대극 / 판타지)을 자동 감지합니다."""
+    ov = (override or "auto").strip().lower()
+    if ov in ERA_PROFILES:
+        return dict(ERA_PROFILES[ov])
+
+    sample = (text or "")[:12000]
+    ming_score = sum(sample.count(k) * (3 if k in ("대명", "명나라", "희종", "황제", "천자", "금능", "승상", "처사", "상공") else 1) for k in _MING_ERA_KWS)
+    joseon_score = sum(sample.count(k) * (3 if k in ("조선", "한양", "사또", "양반", "한복", "도령", "아씨") else 1) for k in _JOSEON_ERA_KWS)
+    modern_score = sum(sample.count(k) * (2 if k in ("스마트폰", "사무실", "아파트", "반지하", "자동차", "컴퓨터", "넥타이") else 1) for k in _MODERN_ERA_KWS)
+    fantasy_score = sum(sample.count(k) * 2 for k in _FANTASY_ERA_KWS)
+
+    if ming_score >= 3 and ming_score >= modern_score and ming_score >= joseon_score:
+        return dict(ERA_PROFILES["historical_ming"])
+    if joseon_score >= 3 and joseon_score >= modern_score:
+        return dict(ERA_PROFILES["historical_joseon"])
+    if fantasy_score >= 4 and fantasy_score > modern_score:
+        return dict(ERA_PROFILES["scifi_fantasy"])
+    if modern_score >= 2:
+        return dict(ERA_PROFILES["modern"])
+    # 고전 문어체 어미(하더라/하거늘/하였더라/나이까/옵소서/이르기를/말하기를)가 많으면 고전 사극으로 추정
+    archaic_hits = sum(sample.count(k) for k in ("하거늘", "하였더라", "나이까", "하오니", "말하기를", "탄식하기를", "답하기를", "이로다", "어이 "))
+    if archaic_hits >= 3:
+        return dict(ERA_PROFILES["historical_ming"] if ming_score >= joseon_score else ERA_PROFILES["historical_joseon"])
+    return dict(ERA_PROFILES["modern"])
+
+
+# ----------------------------------------------------------------------
+# 1. 스토리 · 캐릭터 · 배경 · 콘티 자동 기획 (Gemini + 오프라인 한국어 파서)
+# ----------------------------------------------------------------------
+def extract_characters_from_korean_novel(text: str, *, era_setting: str = "auto") -> list[CharacterSheet]:
+    """한국어 소설 원고(현대·고전 모두 지원)에서 등장인물 이름·직함·성별·시대별 외형을 자동 분석합니다."""
+    cleaned = clean_novel_text(text)
+    era_info = detect_story_era(cleaned, override=era_setting)
+    if not cleaned:
+        return [CharacterSheet(name="주인공", role="주인공", appearance=era_info["neutral_char_tags"])]
 
     candidates: dict[str, dict] = {}
+    stopwords = {
+        "그러나", "그리고", "하지만", "오늘", "아침", "사람", "세상", "현실", "서울", "미국",
+        "이때", "그곳", "이날", "이튿날", "여러", "어디", "무슨", "우리", "하늘", "부처",
+    }
 
     def _register(name: str, role: str, gender: str = "", hint: str = "") -> None:
         key = name.strip()
-        if not key or len(key) < 2 or len(key) > 10:
-            return
-        if key in ("그러나", "그리고", "하지만", "오늘", "아침", "사람", "세상", "현실", "서울", "미국"):
+        if not key or len(key) < 2 or len(key) > 10 or key in stopwords:
             return
         if key not in candidates:
             candidates[key] = {"name": key, "role": role, "gender": gender, "hints": [], "count": 0}
         candidates[key]["count"] += 1
-        if role and candidates[key]["role"] == "등장인물":
+        if role and candidates[key]["role"] in ("등장인물", "조연"):
             candidates[key]["role"] = role
         if gender and not candidates[key]["gender"]:
             candidates[key]["gender"] = gender
@@ -156,7 +325,7 @@ def extract_characters_from_korean_novel(text: str) -> list[CharacterSheet]:
         g = "male" if title in ("과장", "팀장", "부장", "대표", "형사", "감독") else ""
         _register(nm, title, g, f"{title} 역할")
 
-    # 2) 이름 + 직함/호칭 (예: 강민수 대리, 최동훈 과장, 김연수 작가, 박태원 씨)
+    # 2) 현대 이름 + 직함/호칭
     for m in re.finditer(
         r"([가-힣]{2,4})\s+(대리|과장|팀장|부장|사장|대표|선생|선생님|교수|작가|감독|씨|양|군|노인)",
         cleaned,
@@ -165,23 +334,45 @@ def extract_characters_from_korean_novel(text: str) -> list[CharacterSheet]:
         g = "female" if title in ("양",) else ("male" if title in ("군", "과장", "팀장", "부장", "노인") else "")
         _register(nm, title, g, f"{title} 직함")
 
-    # 3) "내 이름은 OOO" / "너의 이름은 OOO" 패턴 (주인공 확정)
+    # 3) 고전 소설 주인공 소개 패턴 (예: "설회분이라하는 사람", "홍길동이라는 사람")
+    for m in re.finditer(r"([가-힣]{2,3})(?:이라\s*하는|이라는|라\s*하는)\s*(?:사람|선비|처사|장군|공자|소저|부인)", cleaned):
+        _register(m.group(1), "주인공", "male", "고전 원문 주인공")
+
+    # 4) 고전 직함/호칭 (예: 설 처사, 설 상공, 왕 승상, 유 소저, 이 도령, 한 노승)
+    for m in re.finditer(
+        r"([가-힣]{1,3})\s*(처사|상공|부인|소저|공자|승상|시랑|한림|어사|장군|태자|황제|노승|도사|선녀|도령|아씨|사또|대감|마님|서생|선비)",
+        cleaned,
+    ):
+        nm, title = m.group(1), m.group(2)
+        if nm in ("한", "그", "이", "저", "어느", "본", "두", "세") and title in ("노승", "선녀", "도사", "처사", "부인", "상공", "장군"):
+            full_nm = title
+        else:
+            full_nm = f"{nm}{title}" if len(nm) == 1 else f"{nm} {title}"
+        g = "female" if title in ("부인", "소저", "선녀", "아씨", "마님") else "male"
+        _register(full_nm, title, g, f"{title} ({era_info['label_ko']})")
+
+    # 5) 고전 독립 주요 호칭 (부인, 처사, 노승, 선녀 등 빈도 높은 인물)
+    if era_info["key"] in ("historical_ming", "historical_joseon"):
+        for title, g in (("처사", "male"), ("부인", "female"), ("노승", "male"), ("소저", "female"), ("공자", "male"), ("장군", "male"), ("선녀", "female")):
+            if cleaned.count(title) >= 3 and not any(title in k for k in candidates):
+                _register(title, title, g, f"{era_info['label_ko']} 주요 인물")
+
+    # 6) "내 이름은 OOO" / "너의 이름은 OOO" 패턴
     for m in re.finditer(r"(?:내|너의)\s*이름은\s*([가-힣]{2,4})", cleaned):
         _register(m.group(1), "주인공", "", "주인공 본인")
 
-    # 4) AI/존재 키워드 (오라클 등)
+    # 7) AI/존재 키워드
     if "오라클" in cleaned:
         _register("오라클", "초지능 AI", "", "glowing crimson digital AI hologram presence")
 
-    # 등장 빈도순 정렬 (최대 5명)
     ordered = sorted(
         candidates.values(),
         key=lambda x: (1 if x["role"] == "주인공" else 0, x["count"]),
         reverse=True,
     )[:5]
 
-    male_score = sum(cleaned.count(k) for k in ("넥타이", "와이셔츠", "대리", "과장", "아버지", "남자", "그가"))
-    female_score = sum(cleaned.count(k) for k in ("그녀", "소녀", "치마", "드레스", "언니", "여자"))
+    male_score = sum(cleaned.count(k) for k in ("넥타이", "와이셔츠", "대리", "과장", "아버지", "남자", "그가", "처사", "상공", "공자", "장군", "황제", "선비"))
+    female_score = sum(cleaned.count(k) for k in ("그녀", "소녀", "치마", "드레스", "언니", "여자", "부인", "소저", "아씨", "선녀"))
     default_gender = "male" if male_score >= female_score and male_score > 0 else ("female" if female_score > male_score else "")
 
     sheets: list[CharacterSheet] = []
@@ -190,19 +381,23 @@ def extract_characters_from_korean_novel(text: str) -> list[CharacterSheet]:
         role = "주인공" if idx == 0 and c["role"] != "초지능 AI" else c["role"]
         if role == "초지능 AI":
             app = "abstract glowing red digital terminal AI interface, futuristic neon data aura"
+        elif role == "노승":
+            app = "elderly traditional East Asian Buddhist monk in grey kasaya monastic robe, holding wooden bamboo staff, serene wise expression"
+        elif role == "선녀":
+            app = "ethereal classical East Asian celestial maiden in flowing silk hanfu, riding cloud mist, serene luminous aura"
         elif g == "male":
-            app = "30yo Korean man, short neat black hair, white dress shirt, dark suit or necktie"
+            app = era_info["male_char_tags"]
         elif g == "female":
-            app = "young Korean woman, expressive eyes, neat modern outfit"
+            app = era_info["female_char_tags"]
         else:
-            app = "Korean character, neat contemporary outfit, expressive face"
+            app = era_info["neutral_char_tags"]
         sheets.append(
             CharacterSheet(
                 name=c["name"],
                 role=role,
                 gender=g,
                 appearance=app,
-                personality=", ".join(c["hints"][:2]) or "원고 기반 자동 분석 인물",
+                personality=", ".join(c["hints"][:2]) or f"{era_info['label_ko']} 원고 기반 자동 분석 인물",
             )
         )
 
@@ -213,11 +408,11 @@ def extract_characters_from_korean_novel(text: str) -> list[CharacterSheet]:
                 role="주인공",
                 gender=default_gender,
                 appearance=(
-                    "30yo Korean office worker man, short black hair, white dress shirt, dark necktie"
+                    era_info["male_char_tags"]
                     if default_gender == "male"
-                    else "Korean protagonist, neat modern outfit"
+                    else (era_info["female_char_tags"] if default_gender == "female" else era_info["neutral_char_tags"])
                 ),
-                personality="원고 기반 자동 분석",
+                personality=f"{era_info['label_ko']} 원고 기반 자동 분석",
             )
         )
     return sheets
@@ -229,21 +424,14 @@ def _offline_plan_story(
     art_style: str,
     aspect_preset: str,
     panel_count: int,
+    era_setting: str = "auto",
 ) -> WebtoonProject:
-    """API 키 없이도 한국어 소설/콘셉트를 분석해 구조화된 캐릭터·배경·컷 콘티를 생성합니다."""
-    cleaned = strip_novel_metadata_header(source_text) if input_mode == "novel" else source_text.strip()
+    """API 키 없이도 한국어 소설/콘셉트를 분석해 시대 배경에 맞는 캐릭터·배경·컷 콘티를 생성합니다."""
+    cleaned = clean_novel_text(source_text) if input_mode == "novel" else source_text.strip()
     if not cleaned:
         cleaned = "비 내리는 저녁, 주인공이 오래된 서점 앞에서 낡은 편지를 발견하며 이야기가 시작된다."
 
-    # 주인공 성별 자동 추정 (강민수/대리/넥타이/그가 vs 그녀/소녀/여주인공)
-    male_score = sum(cleaned.count(k) for k in ("넥타이", "와이셔츠", "대리", "과장", "형", "아버지", "남자", "그가"))
-    female_score = sum(cleaned.count(k) for k in ("그녀", "소녀", "치마", "드레스", "언니", "여자"))
-    auto_gender = "male" if male_score >= female_score and male_score > 0 else ("female" if female_score > male_score else "")
-    auto_app = (
-        "30yo Korean office worker man, short black hair, tired sharp eyes, white dress shirt, dark necktie"
-        if auto_gender == "male"
-        else ("young Korean woman, expressive eyes, neat modern outfit" if auto_gender == "female" else "Korean protagonist, neat modern outfit")
-    )
+    era_info = detect_story_era(cleaned, override=era_setting)
 
     # 문단 또는 문장 단위로 분할 (구분선 --- 제외)
     raw_chunks = [
@@ -309,7 +497,7 @@ def _offline_plan_story(
                 title=f"장면 {idx}",
                 scene_desc=chunk,
                 camera_angle=cameras[(idx - 1) % len(cameras)],
-                visual_prompt=f"{STYLE_PROMPT_MAP.get(art_style, '')}, scene: {chunk[:180]}",
+                visual_prompt=f"{era_info['style_tags']}, {STYLE_PROMPT_MAP.get(art_style, '')}, scene: {chunk[:180]}",
                 bubbles=bubbles,
                 sfx_items=sfx_list,
             )
@@ -322,13 +510,14 @@ def _offline_plan_story(
         source_text=cleaned,
         art_style=art_style,
         aspect_preset=aspect_preset,
+        era_setting=era_info["key"],
         synopsis=cleaned[:260],
-        characters=extract_characters_from_korean_novel(cleaned),
+        characters=extract_characters_from_korean_novel(cleaned, era_setting=era_info["key"]),
         backgrounds=[
             BackgroundSheet(
-                name="주요 배경",
-                mood="서정적이고 몰입감 있는 조명",
-                description=cleaned[:140],
+                name=f"주요 배경 ({era_info['label_ko']})",
+                mood=f"{era_info['label_ko']} 서정적 분위기",
+                description=era_info["default_bg_tags"],
             )
         ],
         panels=panels,
@@ -372,11 +561,15 @@ def plan_story_with_gemini(
     panel_count: int,
     api_key: str,
     directing_notes: str = "",
+    era_setting: str = "auto",
     model: str = "gemini-3.5-flash",
 ) -> WebtoonProject:
-    """Gemini Flash로 소설/콘셉트를 분석해 스토리·캐릭터·배경·컷 콘티 JSON을 생성합니다."""
+    """Gemini Flash로 소설/콘셉트를 분석해 시대 배경에 맞는 스토리·캐릭터·배경·컷 콘티 JSON을 생성합니다."""
     if not api_key.strip():
         raise ValueError("Gemini API 키가 입력되어 있지 않습니다.")
+
+    cleaned_src = clean_novel_text(source_text) if input_mode == "novel" else source_text.strip()
+    era_info = detect_story_era(cleaned_src, override=era_setting)
 
     mode_desc = (
         "소설 원문을 충실하게 웹툰 각색"
@@ -386,16 +579,17 @@ def plan_story_with_gemini(
     dir_block = f"\n연출 스타일 가이드: {directing_notes.strip()}" if directing_notes.strip() else ""
     prompt = f"""너는 한국 정상급 웹툰 프로듀서이자 콘티 작가다.
 작업 목표: {mode_desc}
+시대 배경: {era_info['label_ko']} ({era_info['key']})
 화풍: {art_style} ({STYLE_PROMPT_MAP.get(art_style, '')}){dir_block}
 요청 컷 수: 정확히 {panel_count}컷
 입력 내용:
 \"\"\"
-{source_text.strip()}
+{cleaned_src}
 \"\"\"
 
 중요 규칙:
 1. 각 컷의 visual_prompt는 반드시 **영어로 구체적인 장면 묘사**를 써라 (주인공 성별 1boy/1girl, 나이, 머리·의상, 정확한 장소/소품, 행동, 표정, 조명).
-2. 현대 배경 소설이라면 절대로 판타지 갑옷·칼·괴물·마법 같은 단어를 넣지 마라.
+2. {era_info['gemini_rule']}
 3. 각 컷의 대사(bubbles)는 원문의 실제 대사/내레이션을 충실히 살려 간결하게 넣어라.
 
 아래 JSON 스키마로만 응답해라 (설명 문장이나 마크다운 코드블록 없이 순수 JSON):
@@ -403,10 +597,10 @@ def plan_story_with_gemini(
   "title": "작품 제목",
   "synopsis": "3~4문장 전체 줄거리 요약",
   "characters": [
-    {{"name": "이름", "role": "주인공/조연", "gender": "male 또는 female", "appearance": "외형·머리·의상 상세 영어 묘사", "personality": "성격"}}
+    {{"name": "이름", "role": "주인공/조연", "gender": "male 또는 female", "appearance": "시대 배경에 맞는 외형·머리·의상 상세 영어 묘사", "personality": "성격"}}
   ],
   "backgrounds": [
-    {{"name": "배경 장소명", "mood": "분위기/조명", "description": "배경 상세 묘사"}}
+    {{"name": "배경 장소명", "mood": "분위기/조명", "description": "시대 배경에 맞는 배경 상세 묘사"}}
   ],
   "panels": [
     {{
@@ -414,7 +608,7 @@ def plan_story_with_gemini(
       "title": "컷 소제목",
       "scene_desc": "한국어 장면 연출 설명",
       "camera_angle": "와이드 샷 / 미디엄 샷 / 클로즈업 등",
-      "visual_prompt": "English detailed visual prompt for Animagine XL / image generation (1boy/1girl, exact modern/historical setting, props, pose, expression, lighting, NO text/speech bubbles)",
+      "visual_prompt": "English detailed visual prompt for Animagine XL / image generation (1boy/1girl, exact period costume and setting matching {era_info['key']}, props, pose, expression, lighting, NO text/speech bubbles)",
       "effect_preset": "none | speed_lines | vignette | sunset_warm | night_dramatic | halftone",
       "bubbles": [
         {{"speaker": "화자", "text": "한국어 대사 또는 내레이션", "style": "normal | shout | thought | narration", "x_pct": 0.5, "y_pct": 0.16}}
@@ -462,9 +656,10 @@ def plan_story_with_gemini(
     text_out = re.sub(r"^```(?:json)?\s*|\s*```$", "", text_out, flags=re.MULTILINE).strip()
     parsed = json.loads(text_out)
     parsed["input_mode"] = input_mode
-    parsed["source_text"] = source_text.strip()
+    parsed["source_text"] = cleaned_src
     parsed["art_style"] = art_style
     parsed["aspect_preset"] = aspect_preset
+    parsed["era_setting"] = era_info["key"]
     return WebtoonProject.from_dict(parsed)
 
 
@@ -478,27 +673,38 @@ def plan_webtoon_project(
     engine_mode: str = "hybrid",
     api_key: str = "",
     directing_notes: str = "",
+    era_setting: str = "auto",
     style_ref_images: Sequence[str] = (),
     status_cb: Callable[[str], None] | None = None,
 ) -> WebtoonProject:
     """엔진 설정에 따라 Gemini API 또는 오프라인 한국어 파서로 웹툰 전체 기획을 생성합니다."""
+    cleaned_src = clean_novel_text(source_text) if input_mode == "novel" else source_text.strip()
+    era_info = detect_story_era(cleaned_src, override=era_setting)
     if engine_mode in ("hybrid", "gemini", "gemini_plan_rtx_draw") and api_key.strip():
         if status_cb:
-            status_cb("Gemini AI로 스토리·캐릭터·배경·컷 콘티를 기획하는 중...")
-        clean_src = strip_novel_metadata_header(source_text) if input_mode == "novel" else source_text
+            status_cb(f"Gemini AI로 [{era_info['label_ko']}] 스토리·캐릭터·배경·컷 콘티를 기획하는 중...")
         proj = plan_story_with_gemini(
-            clean_src,
+            cleaned_src,
             input_mode=input_mode,
             art_style=art_style,
             aspect_preset=aspect_preset,
             panel_count=panel_count,
             api_key=api_key,
             directing_notes=directing_notes,
+            era_setting=era_info["key"],
         )
     else:
         if status_cb:
-            status_cb("로컬 한국어 스토리 파서로 컷 콘티와 대사를 구성하는 중...")
-        proj = _offline_plan_story(source_text, input_mode, art_style, aspect_preset, panel_count)
+            status_cb(f"로컬 한국어 스토리 파서로 [{era_info['label_ko']}] 컷 콘티와 대사를 구성하는 중...")
+        proj = _offline_plan_story(
+            cleaned_src,
+            input_mode,
+            art_style,
+            aspect_preset,
+            panel_count,
+            era_setting=era_info["key"],
+        )
+    proj.era_setting = era_info["key"]
     proj.directing_notes = directing_notes.strip()
     proj.style_ref_images = [str(x) for x in style_ref_images if str(x)]
     return proj
@@ -560,6 +766,7 @@ def _generate_image_local_rtx(
     *,
     target_size: tuple[int, int],
     model_id: str = "cagliostrolab/animagine-xl-3.1",
+    negative_prompt: str = "",
     init_image: Path | str | None = None,
     strength: float = 0.55,
     ip_adapter_image: Path | str | None = None,
@@ -582,6 +789,8 @@ def _generate_image_local_rtx(
         "--model",
         model_id,
     ]
+    if negative_prompt.strip():
+        cmd.extend(["--negative-prompt", negative_prompt.strip()])
     if init_image and Path(init_image).exists():
         cmd.extend(["--init-image", str(init_image), "--strength", f"{strength:.2f}"])
     if ip_adapter_image and Path(ip_adapter_image).exists():
@@ -659,35 +868,88 @@ _KO_TO_VISUAL_TAGS: list[tuple[str, str]] = [
     ("한복", "elegant traditional Korean hanbok clothing"),
     ("전차", "vintage 1930s Seoul streetcar tram, nostalgic retro atmosphere"),
     ("편지", "hand holding a vintage paper letter, warm soft focus"),
+    # 고전 사극·명나라·조선 소설 (설홍전 등 고전문학 완벽 대응)
+    ("대명", "Ming dynasty historical East Asian classical landscape, traditional tiled-roof village and mountains"),
+    ("명나라", "Ming dynasty historical Chinese architecture, silk hanfu attire, red lanterns"),
+    ("황제", "imperial Ming dynasty palace throne hall, ornate dragon embroidery robe, majestic classical court"),
+    ("천자", "majestic imperial palace hall, classical East Asian court ceremony"),
+    ("금능", "ancient Jinling Nanjing Ming dynasty riverside town, willow trees and curved tiled roofs"),
+    ("초옥", "humble classical thatched-roof wooden cottage nestled in a serene bamboo grove"),
+    ("죽림", "lush misty bamboo forest surrounding a peaceful classical wooden hermitage"),
+    ("글공부", "classical scholar studying calligraphy scrolls and ancient bound books by warm oil lamp at wooden desk"),
+    ("처사", "dignified middle-aged classical scholar in Ming dynasty silk hanfu robe, traditional topknot"),
+    ("상공", "noble classical East Asian scholar gentleman in flowing silk hanfu robe"),
+    ("부인", "graceful classical East Asian noblewoman in traditional silk hanfu robe and ornate hairpin"),
+    ("소저", "delicate young classical noble lady in pastel silk hanfu inside traditional wooden pavilion"),
+    ("공자", "handsome young classical East Asian nobleman in refined silk hanfu robe"),
+    ("쌍용사", "ancient mountain Buddhist temple with ornate curved tiled roof, incense smoke, grand stone steps"),
+    ("금불암", "secluded golden mountain Buddhist hermitage perched on misty cliff peak"),
+    ("산문", "ornate traditional wooden mountain temple gate surrounded by tall pine trees and mist"),
+    ("노승", "wise elderly Buddhist monk in traditional grey kasaya robe holding a bamboo walking staff, hands pressed in prayer"),
+    ("불전", "solemn ancient Buddhist temple main hall, glowing golden Buddha statue, flickering candle lamps and incense"),
+    ("예단", "traditional silk-wrapped ceremonial gift box offered respectfully with both hands"),
+    ("목욕재계", "serene ritual purification by clear mountain stream beside ancient temple"),
+    ("축원", "kneeling devoutly in prayer before candlelit Buddhist altar with rising incense smoke"),
+    ("신선", "ethereal classical Daoist immortal in flowing white silk robes floating amidst luminous clouds"),
+    ("선녀", "graceful celestial maiden in flowing iridescent silk hanfu surrounded by soft cloud mist"),
+    ("학", "majestic white crane soaring through glowing mountain clouds at night"),
+    ("꿈", "dreamlike ethereal moonlit chamber, drifting golden cloud mist, mystical vision"),
+    ("산", "majestic classical East Asian ink-wash mountain peaks shrouded in swirling mist"),
+    ("강", "wide misty ancient river with wooden ferry boat and distant mountains"),
+    ("한수", "crossing wide ancient river in a traditional wooden boat under misty sky"),
+    ("봉우리", "towering rocky mountain cliff peak with gnarled pine trees and drifting clouds"),
+    ("궁궐", "grand imperial Ming dynasty palace courtyard with crimson pillars and curved golden tiled roofs"),
+    ("조정", "formal ancient imperial court officials in embroidered robes bowing before throne"),
+    ("관아", "traditional historical magistrate government courtyard with wooden pillars"),
+    ("누각", "elegant multi-story classical wooden pavilion overlooking lotus pond and willow trees"),
+    ("정자", "peaceful wooden garden pavilion beside koi pond and blooming plum blossoms"),
+    ("장군", "heroic historical East Asian general in ornate Ming lamellar armor and flowing cape"),
+    ("전장", "epic historical battlefield with banners, cavalry horses, and billowing dust"),
+    ("군사", "historical Ming dynasty soldiers holding spears and banners"),
+    ("가마", "traditional ornate wooden palanquin carried along ancient stone road"),
+    ("말", "classical East Asian rider on horseback galloping along mountain pass"),
+    ("서찰", "traditional folded rice-paper letter written with calligraphy ink brush"),
+    ("혼례", "festive traditional East Asian wedding ceremony with crimson silk robes and red lanterns"),
+    ("장례", "solemn historical mourning procession in white hemp robes, misty hills"),
+    ("관", "solemn traditional wooden coffin in candlelit ancestral hall"),
+    ("탄식", "sorrowful classical figure gazing at moonlit sky with heavy sigh, melancholic mood"),
+    ("위로", "gentle comforting conversation between classical husband and wife in warm candlelit room"),
     # 표정·감정
     ("놀라", "shocked wide eyes, pale tense expression"),
     ("분노", "clenched jaw, fierce angry eyes"),
     ("각성", "sharp glowing determined eyes, intense resolve"),
     ("헛웃음", "bitter wry smirk, exhausted eyes"),
-    ("숨이 턱", "anxious breathless expression, gripping phone tightly"),
+    ("숨이 턱", "anxious breathless expression, gripping tightly"),
     ("웃", "warm gentle smile, soft lighting"),
     ("눈물", "emotional tearful eyes, touching atmosphere"),
 ]
 
 
-def _extract_gender_and_negative(character_desc: str, character_gender: str = "") -> tuple[str, str]:
-    """캐릭터 성별을 강제 고정하는 포지티브 태그와 반대 성별 차단 네거티브 태그를 반환합니다."""
+def _extract_gender_and_negative(
+    character_desc: str,
+    character_gender: str = "",
+    era_info: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """캐릭터 성별과 시대 배경에 맞는 포지티브 태그 + 차단 네거티브 태그를 반환합니다."""
+    era = era_info or ERA_PROFILES["modern"]
     g = character_gender.strip().lower()
+    desc_low = character_desc.lower()
     if not g:
-        if any(k in character_desc.lower() for k in ("1boy", "man", "male", "남성", "남자", "대리", "넥타이")):
+        if any(k in desc_low for k in ("1boy", "man", "male", "scholar", "monk", "남성", "남자", "대리", "넥타이", "처사", "상공", "노승", "공자", "장군")):
             g = "male"
-        elif any(k in character_desc.lower() for k in ("1girl", "woman", "female", "여성", "여자", "소녀")):
+        elif any(k in desc_low for k in ("1girl", "woman", "female", "lady", "maiden", "여성", "여자", "소녀", "부인", "소저", "선녀", "아씨")):
             g = "female"
 
+    era_neg = era.get("negative_block_tags", "")
     if g == "male":
-        pos = "1boy, solo, handsome 30yo Korean man, short neat black hair, realistic modern Korean webtoon male protagonist"
-        neg = "1girl, female, woman, girl, long hair, dress, skirt, makeup, cleavage, fantasy armor, sword, magic, monster, demon"
+        pos = era["male_char_tags"]
+        neg = ", ".join(x for x in ("1girl, female, woman, girl, dress, skirt, makeup, cleavage", era_neg) if x)
         return pos, neg
     if g == "female":
-        pos = "1girl, solo, pretty Korean woman, modern Korean webtoon female protagonist"
-        neg = "1boy, male, man, beard, mustache, fantasy armor, sword, monster"
+        pos = era["female_char_tags"]
+        neg = ", ".join(x for x in ("1boy, male, man, beard, mustache", era_neg) if x)
         return pos, neg
-    return "", ""
+    return "", era_neg
 
 
 def build_local_webtoon_prompt(
@@ -698,9 +960,13 @@ def build_local_webtoon_prompt(
     character_desc: str = "",
     character_gender: str = "",
     stage: StageName = "color",
+    era_setting: str = "auto",
+    context_text: str = "",
 ) -> tuple[str, str]:
-    """한국어/영어 장면 묘사를 Animagine XL이 소설 내용 그대로 그릴 수 있는 (prompt, extra_negative)로 변환합니다."""
-    # Gemini가 이미 상세한 영어 visual_prompt를 써준 경우 그대로 우선 활용!
+    """한국어/영어 장면 묘사를 시대 배경을 완벽히 반영한 (prompt, extra_negative)로 변환합니다."""
+    era_info = detect_story_era(f"{context_text}\n{raw_prompt}", override=era_setting)
+    is_historical = era_info["key"] in ("historical_ming", "historical_joseon")
+
     cleaned_raw = raw_prompt.strip()
     is_rich_english = (
         len(cleaned_raw) >= 40
@@ -708,7 +974,7 @@ def build_local_webtoon_prompt(
         and (sum(1 for c in cleaned_raw if c.isascii() and c.isalpha()) / max(1, len(cleaned_raw))) > 0.55
     )
 
-    gender_pos, gender_neg = _extract_gender_and_negative(character_desc, character_gender)
+    gender_pos, gender_neg = _extract_gender_and_negative(character_desc, character_gender, era_info=era_info)
 
     cam_map = {
         "와이드": "wide establishing shot, detailed environment",
@@ -722,9 +988,12 @@ def build_local_webtoon_prompt(
             cam_tag = v
             break
 
-    # 현대극 원고일 때 'fantasy' 키워드가 마계/갑옷을 부르지 않도록 현대 웹툰 스타일로 정제
     style_tag = STYLE_PROMPT_MAP.get(art_style, STYLE_PROMPT_MAP["korean_webtoon"])
-    if art_style == "action_fantasy" and any(k in raw_prompt for k in ("반지하", "스마트폰", "과장", "TV", "교차로", "트럭", "넥타이", "사무실", "서울")):
+    if is_historical:
+        # 고전 사극일 때 현대 키워드("modern")가 들어간 clean_daily 등을 고전 풍으로 자동 보정
+        style_tag = style_tag.replace("modern ", "classical ").replace("Modern ", "Classical ")
+        style_tag = f"{style_tag}, {era_info['style_tags']}"
+    elif art_style == "action_fantasy" and era_info["key"] == "modern":
         style_tag = "Modern Korean urban thriller webtoon art style, crisp clean ink lineart, cinematic dramatic lighting, realistic contemporary Seoul setting"
 
     stage_prefix = {
@@ -738,21 +1007,18 @@ def build_local_webtoon_prompt(
         parts = [stage_prefix + style_tag, gender_pos, cleaned_raw]
         return ", ".join(p for p in parts if p), gender_neg
 
-    # 오프라인 한국어 문장 → 정밀 장면 태그 추출 (가장 구체적인 문장 내 소품/배경/행동만 추출)
+    # 오프라인 한국어 문장 → 정밀 장면 태그 추출
     matched_tags: list[str] = []
     for ko_kw, en_tag in _KO_TO_VISUAL_TAGS:
+        if is_historical and any(mk in en_tag.lower() for mk in ("seoul", "smartphone", "office", "apartment", "television", "car", "necktie", "suit", "skyscraper")):
+            continue
         if ko_kw in raw_prompt and en_tag not in matched_tags:
             matched_tags.append(en_tag)
 
-    # 사물/배경 중심 컷(TV, 뉴스, 트럭, 액정 등)이 아닌 경우에만 인물 태그 강제 포함
-    is_object_only = any(k in raw_prompt for k in ("속보", "방화벽", "월스트리트", "덤프트럭")) and not any(
+    is_object_only = (not is_historical) and any(k in raw_prompt for k in ("속보", "방화벽", "월스트리트", "덤프트럭")) and not any(
         k in raw_prompt for k in ("나는", "내 ", "거울", "칫솔", "넥타이", "민수")
     )
-    scene_tags = (
-        ", ".join(matched_tags[:5])
-        if matched_tags
-        else "modern Korean apartment interior, tense realistic drama atmosphere, cinematic lighting"
-    )
+    scene_tags = ", ".join(matched_tags[:5]) if matched_tags else era_info["default_bg_tags"]
     parts = [stage_prefix + style_tag, cam_tag]
     if not is_object_only and gender_pos:
         parts.append(gender_pos)
@@ -791,6 +1057,8 @@ def generate_panels_batch_local_rtx(
     local_sd_model: str = "cagliostrolab/animagine-xl-3.1",
     stamp: str = "000000",
     only_stage: StageName | None = None,
+    era_setting: str = "auto",
+    context_text: str = "",
     status_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> list[PanelItem]:
@@ -821,6 +1089,8 @@ def generate_panels_batch_local_rtx(
             character_desc=character_desc,
             character_gender=character_gender,
             stage=gen_stage,
+            era_setting=era_setting,
+            context_text=context_text,
         )
         full_neg = f"{base_neg}, {extra_neg}" if extra_neg else base_neg
         jobs.append(
@@ -942,6 +1212,8 @@ def generate_stage_artwork(
     character_refs: Sequence[Path | str] = (),
     style_refs: Sequence[Path | str] = (),
     directing_notes: str = "",
+    era_setting: str = "auto",
+    context_text: str = "",
     local_sd_model: str = "stabilityai/sdxl-turbo",
     status_cb: Callable[[str], None] | None = None,
 ) -> Path:
@@ -949,6 +1221,7 @@ def generate_stage_artwork(
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    era_info = detect_story_era(f"{context_text}\n{scene_desc}\n{prompt}", override=era_setting)
     style_desc = STYLE_PROMPT_MAP.get(art_style, STYLE_PROMPT_MAP["korean_webtoon"])
     stage_desc = STAGE_PROMPT_MAP.get(stage, STAGE_PROMPT_MAP["color"])
     w, h = target_size
@@ -960,8 +1233,11 @@ def generate_stage_artwork(
         else ""
     )
     dir_hint = f" Directing mood: {directing_notes.strip()}." if directing_notes.strip() else ""
+    era_hint = f" Historical/World Setting: {era_info['style_tags']}."
+    if era_info["key"] in ("historical_ming", "historical_joseon"):
+        era_hint += " STRICTLY NO modern clothes, suits, neckties, smartphones, cars, or modern buildings."
     full_prompt = (
-        f"{stage_desc}. Style: {style_desc}.{mood_hint}{dir_hint} Aspect: {ratio_hint}. "
+        f"{stage_desc}. Style: {style_desc}.{era_hint}{mood_hint}{dir_hint} Aspect: {ratio_hint}. "
         f"Subject & Scene: {prompt}. "
         "Important: Keep character identity consistent with reference images. Do NOT render any text, letters, or speech bubbles."
     )
@@ -995,17 +1271,25 @@ def generate_stage_artwork(
             status_cb(f"로컬 RTX 5060 Ti GPU로 [{stage}] 단계 웹툰 그림을 생성하는 중...")
         init_img = prev_stage_image or source_image
         face_ref = next((cr for cr in character_refs if str(cr) and Path(cr).exists()), None)
-        rtx_prompt, _extra_neg = build_local_webtoon_prompt(
+        rtx_prompt, extra_neg = build_local_webtoon_prompt(
             prompt,
             art_style=art_style,
             camera_angle=camera_angle,
             stage=stage,
+            era_setting=era_info["key"],
+            context_text=context_text,
         )
+        base_neg = (
+            "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, "
+            "worst quality, low quality, jpeg artifacts, signature, watermark, blurry, speech bubble"
+        )
+        full_neg = f"{base_neg}, {extra_neg}" if extra_neg else base_neg
         return _generate_image_local_rtx(
             rtx_prompt,
             out,
             target_size=target_size,
             model_id=local_sd_model,
+            negative_prompt=full_neg,
             init_image=init_img,
             strength=0.45 if prev_stage_image else 0.65,
             ip_adapter_image=face_ref,

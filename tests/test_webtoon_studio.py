@@ -422,6 +422,88 @@ class WebtoonStudioTests(unittest.TestCase):
             self.assertEqual(len(doc), 1)
             doc.close()
 
+    def test_historical_ming_era_detection_and_modern_blocking(self) -> None:
+        from apps.webtoon_studio.ai_engine import (
+            build_local_webtoon_prompt,
+            clean_novel_text,
+            detect_story_era,
+            extract_characters_from_korean_novel,
+        )
+
+        raw = (
+            "K.〈설홍전〉현대어역\n"
+            "대명 희종황제 시절, 금능 땅에 설회분이라하는 사람이 있어 옥포동 죽림촌에 한간 초옥을 지어 글공부를 일삼아 지냈다.\n"
+            "부인이 처사를 위로하며 쌍용사 삼불 앞에 빌어 보사이다 하니, 노승이 나와 합장 배례하였다.\n"
+            "1) 선영향화先坐香火 : 조상들의 묘소를 돌보며 제사를 모심.\n"
+            "II〈설홍전〉현대어역 31\n"
+        )
+        cleaned = clean_novel_text(raw)
+        self.assertNotIn("현대어역 31", cleaned)
+        self.assertNotIn("조상들의 묘소를 돌보며", cleaned)
+
+        era = detect_story_era(cleaned)
+        self.assertEqual(era["key"], "historical_ming")
+
+        chars = extract_characters_from_korean_novel(cleaned)
+        names = [c.name for c in chars]
+        self.assertIn("설회분", names)
+        self.assertIn("Ming dynasty", chars[0].appearance)
+        self.assertNotIn("necktie", chars[0].appearance.lower())
+
+        prompt, neg = build_local_webtoon_prompt(
+            cleaned,
+            art_style="korean_webtoon",
+            character_desc=chars[0].appearance,
+            character_gender="male",
+            era_setting=era["key"],
+            context_text=cleaned,
+        )
+        self.assertIn("Ming dynasty", prompt)
+        self.assertNotIn("modern Korean apartment", prompt)
+        for modern_kw in ("suit", "necktie", "smartphone", "skyscraper", "car"):
+            self.assertIn(modern_kw, neg)
+
+    def test_long_novel_auto_episode_splitting_and_series_creation(self) -> None:
+        from apps.webtoon_studio.series import (
+            create_series_from_long_novel,
+            list_series_episodes,
+            split_novel_text_into_episodes,
+        )
+
+        # 약 11,000자 분량의 명나라 고전 장편 모의 원고
+        para = (
+            "대명 희종황제 시절 금능 땅에 설회분 처사가 부인과 함께 초옥에서 지내며 "
+            "쌍용사 노승을 찾아가 축원하니 밤꿈에 신선이 학을 타고 내려와 말씀하기를 귀한 자식을 얻으리라 하였다.\n\n"
+        )
+        long_text = para * 110  # ~11,000자
+
+        eps = split_novel_text_into_episodes(long_text, chars_per_episode=3500, max_panels_per_episode=30)
+        self.assertGreaterEqual(len(eps), 3)
+        self.assertTrue(all(6 <= e["recommended_panels"] <= 30 for e in eps))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bible, sdir, ep_paths, summary = create_series_from_long_novel(
+                "설홍전",
+                long_text,
+                art_style="traditional_ink",
+                aspect_preset="manga_print_80s",
+                era_setting="auto",
+                chars_per_episode=3500,
+                max_panels_per_episode=20,
+                root_dir=root / "series",
+            )
+            self.assertEqual(bible.era_setting, "historical_ming")
+            self.assertEqual(summary["era_key"], "historical_ming")
+            self.assertGreaterEqual(len(ep_paths), 3)
+
+            listed = list_series_episodes(sdir)
+            self.assertEqual(len(listed), len(ep_paths))
+            ep1 = WebtoonProject.load(ep_paths[0])
+            self.assertEqual(ep1.era_setting, "historical_ming")
+            self.assertGreaterEqual(len(ep1.panels), 6)
+            self.assertIn("Ming dynasty", ep1.panels[0].visual_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

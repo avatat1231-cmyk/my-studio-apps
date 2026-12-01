@@ -47,6 +47,8 @@ if __package__ in (None, ""):
 
 from apps.webtoon_studio.ai_engine import (
     check_local_rtx_diffusers_status,
+    clean_novel_text,
+    detect_story_era,
     extract_characters_from_korean_novel,
     generate_panels_batch_local_rtx,
     generate_stage_artwork,
@@ -63,6 +65,7 @@ from apps.webtoon_studio.models import (
     COLOR_OUTPUT_MODES,
     DIRECTING_PRESETS,
     EFFECT_PRESETS,
+    ERA_PRESETS,
     STAGE_LABELS,
     STAGE_ORDER,
     BackgroundSheet,
@@ -75,10 +78,12 @@ from apps.webtoon_studio.models import (
 )
 from apps.webtoon_studio.series import (
     create_next_episode,
+    create_series_from_long_novel,
     create_series_from_project,
     export_series_omnibus_pdf,
     list_all_series,
     list_series_episodes,
+    split_novel_text_into_episodes,
     sync_project_to_bible,
 )
 from apps.webtoon_studio.stylizer import (
@@ -244,6 +249,93 @@ class _TimelineHistoryDialog(QDialog):
         self.accept()
 
 
+class _LongNovelSplitDialog(QDialog):
+    """장편 소설 원고의 시대 배경·회차 분량·화당 컷 수를 확인하고 시리즈로 자동 분할하는 대화상자."""
+
+    def __init__(
+        self,
+        default_title: str,
+        raw_text: str,
+        *,
+        default_era: str = "auto",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("📚 장편 소설 자동 회차 분할 → 시리즈 일괄 생성")
+        self.resize(520, 320)
+        self._cleaned = clean_novel_text(raw_text)
+        detected = detect_story_era(self._cleaned, override=default_era)
+
+        layout = QVBoxLayout(self)
+        info = QLabel(
+            f"본문 분량: 약 {len(self._cleaned):,}자 (학술 각주·쪽번호 자동 정제 완료)\n"
+            f"자동 감지된 시대 배경: [{detected['label_ko']}]"
+        )
+        info.setStyleSheet(
+            "background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px; color: #14532d; font-weight: bold;"
+        )
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        self.title_edit = QLineEdit(default_title.strip() or "새 장편 웹툰")
+        form.addRow("시리즈 제목:", self.title_edit)
+
+        self.era_combo = QComboBox()
+        for k, lbl in ERA_PRESETS:
+            self.era_combo.addItem(lbl, k)
+        ei = self.era_combo.findData(detected["key"])
+        if ei >= 0:
+            self.era_combo.setCurrentIndex(ei)
+        form.addRow("시대 배경 고정:", self.era_combo)
+
+        self.chars_spin = QSpinBox()
+        self.chars_spin.setRange(1000, 12000)
+        self.chars_spin.setSingleStep(500)
+        self.chars_spin.setValue(4500)
+        self.chars_spin.setSuffix(" 자 / 회차")
+        self.chars_spin.valueChanged.connect(self._update_preview)
+        form.addRow("회차당 분량:", self.chars_spin)
+
+        self.panels_spin = QSpinBox()
+        self.panels_spin.setRange(6, 60)
+        self.panels_spin.setValue(40)
+        self.panels_spin.setSuffix(" 컷 (최대)")
+        self.panels_spin.valueChanged.connect(self._update_preview)
+        form.addRow("회차당 최대 컷:", self.panels_spin)
+        layout.addLayout(form)
+
+        self.preview_lbl = QLabel("")
+        self.preview_lbl.setStyleSheet("color: #1e40af; font-size: 12px; font-weight: bold;")
+        layout.addWidget(self.preview_lbl)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.button(QDialogButtonBox.StandardButton.Ok).setText("📚 회차 자동 분할 및 시리즈 생성")
+        btns.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        eps = split_novel_text_into_episodes(
+            self._cleaned,
+            chars_per_episode=self.chars_spin.value(),
+            max_panels_per_episode=self.panels_spin.value(),
+        )
+        tot_panels = sum(e["recommended_panels"] for e in eps)
+        self.preview_lbl.setText(
+            f"예상 분할 결과: 총 {len(eps)}개 회차 (제001화 ~ 제{len(eps):03d}화 · 전체 약 {tot_panels}컷)"
+        )
+
+    def values(self) -> dict:
+        return {
+            "title": self.title_edit.text().strip() or "새 장편 웹툰",
+            "era_setting": str(self.era_combo.currentData() or "auto"),
+            "chars_per_episode": int(self.chars_spin.value()),
+            "max_panels_per_episode": int(self.panels_spin.value()),
+        }
+
+
 class _SeriesManagerDialog(QDialog):
     """장편(1~120화+) 시리즈 바이블 & 회차 목록 관리 및 단행본 합본 PDF 내보내기 창."""
 
@@ -276,6 +368,12 @@ class _SeriesManagerDialog(QDialog):
         btn_bind.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold;")
         btn_bind.clicked.connect(self._create_series_now)
         lv.addWidget(btn_bind)
+
+        btn_auto_novel = QPushButton("📖 장편 소설 파일 → 자동 회차 분할")
+        btn_auto_novel.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: bold;")
+        btn_auto_novel.setToolTip("PDF·HWP·TXT 장편 소설 1개를 넣으면 자동으로 여러 회차 시리즈를 일괄 생성합니다.")
+        btn_auto_novel.clicked.connect(self._import_long_novel_series)
+        lv.addWidget(btn_auto_novel)
         splitter.addWidget(left)
 
         # 우측: 회차 목록
@@ -357,6 +455,55 @@ class _SeriesManagerDialog(QDialog):
         )
         self.opened_episode_path = ep_path
         self.accept()
+
+    def _import_long_novel_series(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "자동 회차 분할할 장편 소설 선택",
+            "",
+            "원고 문서 (*.pdf *.hwp *.hwpx *.md *.markdown *.txt *.docx);;PDF 문서 (*.pdf);;한글 문서 (*.hwp *.hwpx);;모든 파일 (*.*)",
+        )
+        if not path:
+            return
+        try:
+            raw_text = load_story_document(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "문서 불러오기 실패", str(exc))
+            return
+        dlg = _LongNovelSplitDialog(
+            Path(path).stem,
+            raw_text,
+            default_era=self._current_project.era_setting,
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        cfg = dlg.values()
+        _bible, _sdir, ep_paths, summary = create_series_from_long_novel(
+            cfg["title"],
+            raw_text,
+            art_style=self._current_project.art_style,
+            aspect_preset=self._current_project.aspect_preset,
+            era_setting=cfg["era_setting"],
+            chars_per_episode=cfg["chars_per_episode"],
+            max_panels_per_episode=cfg["max_panels_per_episode"],
+            section_count=self._current_project.section_count,
+            output_color_mode=self._current_project.output_color_mode,
+            directing_notes=self._current_project.directing_notes,
+        )
+        self._reload_series()
+        QMessageBox.information(
+            self,
+            "장편 자동 회차 분할 완료",
+            f"'{cfg['title']}' 시리즈를 자동 생성했습니다!\n\n"
+            f"• 감지/적용 시대: {summary['era_label']}\n"
+            f"• 분할 회차 수: 총 {summary['episode_count']}화 (전체 약 {summary['total_panels']}컷)\n"
+            f"• 추출된 주요 인물: {', '.join(summary['character_names'])}\n\n"
+            f"제001화를 바로 열어 작업할 수 있습니다.",
+        )
+        if ep_paths:
+            self.opened_episode_path = ep_paths[0]
+            self.accept()
 
     def _open_selected_ep(self) -> None:
         row = self.ep_list.currentRow()
@@ -692,6 +839,28 @@ class WebtoonStudioWindow(QMainWindow):
         self.section_count_combo.addItem("5개 영역 (발단·전개·위기·절정·결말)", 5)
         self.section_count_combo.addItem("6개 영역 (도입·전개1·전개2·위기·절정·결말)", 6)
         self.section_count_combo.currentIndexChanged.connect(self._on_section_count_changed)
+
+        self.era_combo = QComboBox()
+        for k, lbl in ERA_PRESETS:
+            self.era_combo.addItem(lbl, k)
+        self.era_combo.setToolTip(
+            "소설의 시대 배경을 자동 감지하거나 수동 고정합니다. 고전 사극(명나라/조선) 선택 시 현대 의상·건물이 자동 차단됩니다."
+        )
+        self.era_combo.currentIndexChanged.connect(self._on_era_changed)
+
+        era_row = QHBoxLayout()
+        era_row.addWidget(QLabel("시대 배경:"))
+        era_row.addWidget(self.era_combo, 1)
+        self.btn_auto_split_series = QPushButton("📚 장편 자동 회차 분할 → 시리즈 생성")
+        self.btn_auto_split_series.setStyleSheet(
+            "background: #0369a1; color: #ffffff; font-weight: bold; padding: 7px 14px; border-radius: 6px;"
+        )
+        self.btn_auto_split_series.setToolTip(
+            "긴 장편 소설(PDF·HWP·TXT)을 자동으로 여러 회차(제001화~제0XX화)로 나누어 시리즈를 일괄 생성합니다."
+        )
+        self.btn_auto_split_series.clicked.connect(self._run_auto_split_long_novel)
+        era_row.addWidget(self.btn_auto_split_series)
+        in_v.addLayout(era_row)
 
         self.btn_plan_story = QPushButton("✨ 1단계: 스토리 · 캐릭터 · 컷 콘티 기획 생성")
         self.btn_plan_story.setStyleSheet(
@@ -1549,6 +1718,95 @@ class WebtoonStudioWindow(QMainWindow):
             self._project.source_image_path = path
             self.rb_image.setChecked(True)
 
+    def _on_era_changed(self) -> None:
+        if self._syncing_ui:
+            return
+        self._project.era_setting = str(self.era_combo.currentData() or "auto")
+
+    def _run_auto_split_long_novel(self, default_title: str = "") -> None:
+        raw_text = self.source_text_edit.toPlainText().strip()
+        if not raw_text:
+            QMessageBox.information(
+                self,
+                "원고 필요",
+                "먼저 장편 소설 파일(.pdf / .hwp / .md / .txt)을 불러오거나 텍스트를 붙여넣어 주세요.",
+            )
+            return
+        title_hint = default_title or (self._project.title if self._project.title != "새 웹툰 프로젝트" else "새 장편 웹툰")
+        dlg = _LongNovelSplitDialog(
+            title_hint,
+            raw_text,
+            default_era=str(self.era_combo.currentData() or "auto"),
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        cfg = dlg.values()
+        try:
+            _bible, sdir, ep_paths, summary = create_series_from_long_novel(
+                cfg["title"],
+                raw_text,
+                art_style=str(self.style_combo.currentData() or "korean_webtoon"),
+                aspect_preset=str(self.aspect_combo.currentData() or "webtoon_vertical"),
+                era_setting=cfg["era_setting"],
+                chars_per_episode=cfg["chars_per_episode"],
+                max_panels_per_episode=cfg["max_panels_per_episode"],
+                section_count=int(self.section_count_combo.currentData() or 4),
+                output_color_mode=self._project.output_color_mode,
+                directing_notes=self.dir_notes_edit.text().strip(),
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "자동 분할 오류", str(exc))
+            return
+
+        if ep_paths:
+            self._project = WebtoonProject.load(ep_paths[0])
+            self._project_path = ep_paths[0]
+            self._refresh_all_views()
+            self.tabs.setCurrentIndex(1)
+
+        QMessageBox.information(
+            self,
+            "장편 자동 회차 분할 완료",
+            f"'{cfg['title']}' 시리즈를 자동 생성했습니다!\n\n"
+            f"• 시대 배경: {summary['era_label']} (현대 요소 자동 차단)\n"
+            f"• 자동 분할: 총 {summary['episode_count']}개 회차 (전체 약 {summary['total_panels']}컷)\n"
+            f"• 주요 인물: {', '.join(summary['character_names'])}\n"
+            f"• 저장 위치: {sdir}\n\n"
+            f"현재 제001화가 열려 있습니다. 다른 회차는 상단 [📚 시리즈·회차 관리]에서 언제든 열 수 있습니다.",
+        )
+        self.status_lbl.setText(
+            f"장편 자동 분할 완료: {cfg['title']} ({summary['episode_count']}화 · {summary['era_label']}) — 제001화 열림"
+        )
+
+    def _after_novel_loaded(self, file_path: Path, text: str) -> None:
+        self.source_text_edit.setPlainText(text)
+        self.rb_novel.setChecked(True)
+        era = detect_story_era(text, override="auto")
+        # 고전 사극이면 시대 콤보를 자동 반영해 사용자에게 즉시 알림
+        ei = self.era_combo.findData(era["key"])
+        if ei >= 0:
+            self.era_combo.setCurrentIndex(ei)
+        self._project.era_setting = era["key"]
+        cleaned_len = len(clean_novel_text(text))
+        self.status_lbl.setText(
+            f"원고 불러옴: {file_path.name} ({cleaned_len:,}자 · 감지 시대: {era['label_ko']})"
+        )
+        # 7,000자 이상의 장편 소설이면 자동 회차 분할을 친절하게 제안
+        if cleaned_len >= 7000:
+            est_eps = max(2, int(round(cleaned_len / 4500.0)))
+            reply = QMessageBox.question(
+                self,
+                "장편 소설 자동 회차 분할",
+                f"불러온 '{file_path.name}'은(는) 약 {cleaned_len:,}자의 장편 소설입니다.\n"
+                f"• 자동 감지된 시대 배경: [{era['label_ko']}]\n"
+                f"• 예상 분할 회차: 약 {est_eps}개 회차 (회차당 약 4,500자)\n\n"
+                "지금 자동으로 회차를 나누어 시리즈(제001화~)로 일괄 생성할까요?\n"
+                "([아니오]를 누르면 원고만 불러와 1화 분량으로 직접 작업합니다.)",
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._run_auto_split_long_novel(default_title=file_path.stem)
+
     def _load_novel_txt(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1563,9 +1821,7 @@ class WebtoonStudioWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "문서 불러오기 실패", str(exc))
             return
-        self.source_text_edit.setPlainText(text)
-        self.rb_novel.setChecked(True)
-        self.status_lbl.setText(f"원고 불러옴: {Path(path).name} ({len(text)}자)")
+        self._after_novel_loaded(Path(path), text)
 
     def _current_input_mode(self) -> str:
         idx = self.input_mode_group.checkedId()
@@ -1611,6 +1867,7 @@ class WebtoonStudioWindow(QMainWindow):
 
         art_style = str(self.style_combo.currentData())
         aspect = str(self.aspect_combo.currentData())
+        era_setting = str(self.era_combo.currentData() or "auto")
         n_panels = int(self.panel_count_spin.value())
         engine = self._engine_mode()
         api_key = self._settings.get("gemini_api_key", "")
@@ -1630,6 +1887,7 @@ class WebtoonStudioWindow(QMainWindow):
                 engine_mode=engine,
                 api_key=api_key,
                 directing_notes=directing,
+                era_setting=era_setting,
                 style_ref_images=style_refs,
                 status_cb=status_cb,
             )
@@ -1660,6 +1918,7 @@ class WebtoonStudioWindow(QMainWindow):
 
         art_style = str(self.style_combo.currentData())
         aspect = str(self.aspect_combo.currentData())
+        era_setting = str(self.era_combo.currentData() or "auto")
         n_panels = 1 if mode == "image" else int(self.panel_count_spin.value())
         engine = self._engine_mode()
         api_key = self._settings.get("gemini_api_key", "")
@@ -1703,6 +1962,7 @@ class WebtoonStudioWindow(QMainWindow):
                     engine_mode=engine,
                     api_key=api_key,
                     directing_notes=directing,
+                    era_setting=era_setting,
                     style_ref_images=style_refs,
                     status_cb=status_cb,
                 )
@@ -1732,6 +1992,8 @@ class WebtoonStudioWindow(QMainWindow):
                     style_refs=proj.style_ref_images,
                     local_sd_model=local_model,
                     stamp=stamp,
+                    era_setting=proj.era_setting,
+                    context_text=proj.source_text[:1500],
                     status_cb=status_cb,
                     progress_cb=progress_cb,
                 )
@@ -1760,6 +2022,8 @@ class WebtoonStudioWindow(QMainWindow):
                         prev_stage_image=prev_img,
                         style_refs=proj.style_ref_images,
                         directing_notes=proj.directing_notes,
+                        era_setting=proj.era_setting,
+                        context_text=proj.source_text[:1500],
                         local_sd_model=local_model,
                     )
                     p.set_stage_path(st, str(out_p))
@@ -1811,7 +2075,7 @@ class WebtoonStudioWindow(QMainWindow):
         if not src:
             QMessageBox.information(self, "원고 필요", "먼저 [1. 시작 & 스토리 구상] 탭에 소설 원고를 입력하거나 불러와 주세요.")
             return
-        chars = extract_characters_from_korean_novel(src)
+        chars = extract_characters_from_korean_novel(src, era_setting=self._project.era_setting)
         self._project.characters = chars
         self._refresh_design_lists()
         self._auto_save_progress("design", f"소설 원고에서 등장인물 {len(chars)}명 자동 분석·저장 완료")
@@ -1851,6 +2115,8 @@ class WebtoonStudioWindow(QMainWindow):
                 title=f"캐릭터: {c.name}",
                 scene_desc=c.appearance or c.role,
                 camera_angle="캐릭터 시트",
+                era_setting=self._project.era_setting,
+                context_text=self._project.source_text[:1500],
                 local_sd_model=self._settings.get("local_sd_model", "stabilityai/sdxl-turbo"),
                 status_cb=status_cb,
             )
@@ -1921,6 +2187,8 @@ class WebtoonStudioWindow(QMainWindow):
                 title=f"배경: {b.name}",
                 scene_desc=b.description or b.mood,
                 camera_angle="배경 와이드",
+                era_setting=self._project.era_setting,
+                context_text=self._project.source_text[:1500],
                 local_sd_model=self._settings.get("local_sd_model", "stabilityai/sdxl-turbo"),
                 status_cb=status_cb,
             )
@@ -2076,6 +2344,8 @@ class WebtoonStudioWindow(QMainWindow):
                 character_refs=self._char_ref_paths(),
                 style_refs=self._project.style_ref_images,
                 directing_notes=self._project.directing_notes,
+                era_setting=self._project.era_setting,
+                context_text=self._project.source_text[:1500],
                 local_sd_model=self._settings.get("local_sd_model", "stabilityai/sdxl-turbo"),
                 status_cb=status_cb,
             )
@@ -2180,6 +2450,8 @@ class WebtoonStudioWindow(QMainWindow):
                     local_sd_model=local_model,
                     stamp=stamp,
                     only_stage=only_stage,
+                    era_setting=self._project.era_setting,
+                    context_text=self._project.source_text[:1500],
                     status_cb=status_cb,
                     progress_cb=progress_cb,
                 )
@@ -2212,6 +2484,8 @@ class WebtoonStudioWindow(QMainWindow):
                         character_refs=char_refs,
                         style_refs=self._project.style_ref_images,
                         directing_notes=self._project.directing_notes,
+                        era_setting=self._project.era_setting,
+                        context_text=self._project.source_text[:1500],
                         local_sd_model=local_model,
                     )
                     p.set_stage_path(st, str(out_p))
@@ -2512,8 +2786,13 @@ class WebtoonStudioWindow(QMainWindow):
         self._syncing_ui = True
         self.proj_title_edit.setText(self._project.title)
         self.proj_synopsis_edit.setPlainText(self._project.synopsis)
+        if self._project.source_text:
+            self.source_text_edit.setPlainText(self._project.source_text)
         self.src_img_input.setText(self._project.source_image_path)
         self.dir_notes_edit.setText(self._project.directing_notes)
+        ei = self.era_combo.findData(self._project.era_setting)
+        if ei >= 0:
+            self.era_combo.setCurrentIndex(ei)
         si = self.style_combo.findData(self._project.art_style)
         if si >= 0:
             self.style_combo.setCurrentIndex(si)
@@ -2626,10 +2905,8 @@ class WebtoonStudioWindow(QMainWindow):
                 except Exception as exc:
                     QMessageBox.critical(self, "문서 불러오기 실패", str(exc))
                     return
-                self.source_text_edit.setPlainText(txt)
-                self.rb_novel.setChecked(True)
                 self.tabs.setCurrentIndex(0)
-                self.status_lbl.setText(f"원고 불러옴: {p.name} ({len(txt)}자)")
+                self._after_novel_loaded(p, txt)
                 return
 
 

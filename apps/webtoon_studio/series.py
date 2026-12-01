@@ -10,6 +10,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
+from apps.webtoon_studio.ai_engine import (
+    clean_novel_text,
+    detect_story_era,
+    extract_characters_from_korean_novel,
+    plan_webtoon_project,
+)
 from apps.webtoon_studio.models import (
     BackgroundSheet,
     CharacterSheet,
@@ -33,6 +39,7 @@ class SeriesBible:
     series_title: str = "새 웹툰 시리즈"
     art_style: str = "korean_webtoon"
     aspect_preset: str = "webtoon_vertical"
+    era_setting: str = "auto"
     section_count: int = 4
     output_color_mode: str = "color"
     directing_notes: str = ""
@@ -55,6 +62,7 @@ class SeriesBible:
             series_title=str(data.get("series_title") or "새 웹툰 시리즈"),
             art_style=str(data.get("art_style") or "korean_webtoon"),
             aspect_preset=str(data.get("aspect_preset") or "webtoon_vertical"),
+            era_setting=str(data.get("era_setting") or "auto"),
             section_count=max(4, min(6, int(data.get("section_count", 4) or 4))),
             output_color_mode=str(data.get("output_color_mode") or "color"),
             directing_notes=str(data.get("directing_notes") or ""),
@@ -106,6 +114,7 @@ def create_series_from_project(
         series_title=series_title.strip() or "새 웹툰 시리즈",
         art_style=proj.art_style,
         aspect_preset=proj.aspect_preset,
+        era_setting=proj.era_setting,
         section_count=proj.section_count,
         output_color_mode=proj.output_color_mode,
         directing_notes=proj.directing_notes,
@@ -177,6 +186,7 @@ def create_next_episode(series_dir: Path | str) -> tuple[WebtoonProject, Path]:
         input_mode="novel",
         art_style=bible.art_style,
         aspect_preset=bible.aspect_preset,
+        era_setting=bible.era_setting,
         section_count=bible.section_count,
         output_color_mode=bible.output_color_mode,
         directing_notes=bible.directing_notes,
@@ -199,6 +209,7 @@ def sync_project_to_bible(project: WebtoonProject, series_dir: Path | str | None
     bible = SeriesBible.load(sdir)
     bible.art_style = project.art_style
     bible.aspect_preset = project.aspect_preset
+    bible.era_setting = project.era_setting
     bible.section_count = project.section_count
     bible.output_color_mode = project.output_color_mode
     bible.directing_notes = project.directing_notes
@@ -245,6 +256,7 @@ def sync_bible_to_project(project: WebtoonProject, series_dir: Path | str | None
     bible = SeriesBible.load(sdir)
     project.art_style = bible.art_style
     project.aspect_preset = bible.aspect_preset
+    project.era_setting = bible.era_setting
     project.directing_notes = bible.directing_notes
     project.style_ref_images = list(bible.style_ref_images)
     project.ip_adapter_enabled = bible.ip_adapter_enabled
@@ -293,3 +305,192 @@ def export_series_omnibus_pdf(
         title=title,
         color_mode=color_mode,
     )
+
+
+_CHAPTER_HEAD_RE = re.compile(
+    r"^\s*(?:제\s*\d+\s*[회화장편절부]|Chapter\s+\d+|CHAPTER\s+\d+|제\s*[일이삼사오육칠팔구십]+\s*[회화장편])(?:\s*[:.\-·]?\s*.*)?$",
+    re.MULTILINE,
+)
+
+
+def _split_chunk_by_length(text: str, chars_per_episode: int, min_episode_chars: int) -> list[str]:
+    """문단/문장 경계를 지키며 긴 원고를 chars_per_episode 내외의 회차들로 자연스럽게 분할합니다."""
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", text.strip()) if p.strip()]
+    if len(paragraphs) <= 1:
+        # 줄바꿈이 단일 개행 위주인 PDF 추출 텍스트는 문장 단위로 세분화
+        paragraphs = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?。])\s+|\n+", text.strip())
+            if s.strip()
+        ]
+    if not paragraphs:
+        return [text.strip()] if text.strip() else []
+
+    episodes: list[str] = []
+    buf: list[str] = []
+    buf_len = 0
+    for para in paragraphs:
+        if buf and buf_len + len(para) > chars_per_episode and buf_len >= min_episode_chars:
+            episodes.append("\n\n".join(buf))
+            buf = [para]
+            buf_len = len(para)
+        else:
+            buf.append(para)
+            buf_len += len(para) + 2
+    if buf:
+        last_chunk = "\n\n".join(buf)
+        if episodes and len(last_chunk) < min_episode_chars:
+            episodes[-1] = episodes[-1] + "\n\n" + last_chunk
+        else:
+            episodes.append(last_chunk)
+    return episodes
+
+
+def split_novel_text_into_episodes(
+    full_text: str,
+    *,
+    chars_per_episode: int = 4500,
+    min_episode_chars: int = 1200,
+    max_panels_per_episode: int = 40,
+) -> list[dict]:
+    """장편 소설 원고(PDF/HWP/MD/TXT)를 자동으로 회차(제1화, 제2화, ...)와 권장 컷 수로 분할합니다."""
+    cleaned = clean_novel_text(full_text)
+    if not cleaned:
+        return []
+
+    target_chars = max(800, int(chars_per_episode))
+    min_chars = max(300, min(int(min_episode_chars), target_chars // 2))
+    max_panels = max(6, min(60, int(max_panels_per_episode)))
+
+    matches = list(_CHAPTER_HEAD_RE.finditer(cleaned))
+    raw_sections: list[tuple[str, str]] = []
+
+    if len(matches) >= 2:
+        # 명시적 장/회 제목이 있는 경우 우선 활용하되, 너무 긴 장은 내부에서 추가 분할
+        if matches[0].start() > min_chars:
+            raw_sections.append(("서장", cleaned[: matches[0].start()].strip()))
+        for idx, m in enumerate(matches):
+            head = m.group(0).strip()
+            end_pos = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
+            body = cleaned[m.end() : end_pos].strip()
+            if not body:
+                continue
+            if len(body) > int(target_chars * 1.6):
+                sub_parts = _split_chunk_by_length(body, target_chars, min_chars)
+                for sp_i, sp_txt in enumerate(sub_parts, start=1):
+                    raw_sections.append((f"{head} ({sp_i})", sp_txt))
+            else:
+                raw_sections.append((head, body))
+    else:
+        chunks = _split_chunk_by_length(cleaned, target_chars, min_chars)
+        for idx, ch in enumerate(chunks, start=1):
+            first_line = ch.splitlines()[0].strip()
+            preview = (first_line[:24] + "...") if len(first_line) > 24 else first_line
+            raw_sections.append((preview, ch))
+
+    episodes: list[dict] = []
+    for idx, (sec_title, ep_text) in enumerate(raw_sections, start=1):
+        char_cnt = len(ep_text)
+        rec_panels = max(6, min(max_panels, int(round(char_cnt / 110.0))))
+        episodes.append(
+            {
+                "episode_number": idx,
+                "subtitle": sec_title,
+                "text": ep_text,
+                "char_count": char_cnt,
+                "recommended_panels": rec_panels,
+            }
+        )
+    return episodes
+
+
+def create_series_from_long_novel(
+    series_title: str,
+    full_text: str,
+    *,
+    art_style: str = "korean_webtoon",
+    aspect_preset: str = "webtoon_vertical",
+    era_setting: str = "auto",
+    chars_per_episode: int = 4500,
+    max_panels_per_episode: int = 40,
+    section_count: int = 4,
+    output_color_mode: str = "color",
+    directing_notes: str = "",
+    root_dir: Path | None = None,
+) -> tuple[SeriesBible, Path, list[Path], dict]:
+    """장편 소설 전체를 자동 분석(시대 감지 + 등장인물 추출 + 회차 분할)해 시리즈와 모든 회차(.wtproj.json)를 일괄 생성합니다."""
+    cleaned = clean_novel_text(full_text)
+    if not cleaned:
+        raise ValueError("분할할 소설 원고가 비어 있습니다.")
+
+    era_info = detect_story_era(cleaned, override=era_setting)
+    episodes = split_novel_text_into_episodes(
+        cleaned,
+        chars_per_episode=chars_per_episode,
+        max_panels_per_episode=max_panels_per_episode,
+    )
+    if not episodes:
+        raise ValueError("회차로 분할할 수 있는 본문을 찾지 못했습니다.")
+
+    # 고전 사극인데 기본 현대 화풍이면 수묵 담채/문학 감성 화풍 안내 가능 (사용자 선택 존중하되 마스터에 시대 저장)
+    master_chars = extract_characters_from_korean_novel(cleaned, era_setting=era_info["key"])
+    master_bgs = [
+        BackgroundSheet(
+            name=f"주요 배경 ({era_info['label_ko']})",
+            mood=f"{era_info['label_ko']} 대표 분위기",
+            description=era_info["default_bg_tags"],
+        )
+    ]
+
+    root = root_dir or SERIES_ROOT_DIR
+    sdir = root / _slugify(series_title)
+    sdir.mkdir(parents=True, exist_ok=True)
+
+    bible = SeriesBible(
+        series_title=series_title.strip() or "새 장편 웹툰 시리즈",
+        art_style=art_style,
+        aspect_preset=aspect_preset,
+        era_setting=era_info["key"],
+        section_count=max(4, min(6, int(section_count))),
+        output_color_mode=output_color_mode,
+        directing_notes=directing_notes.strip(),
+        characters=copy.deepcopy(master_chars),
+        backgrounds=copy.deepcopy(master_bgs),
+    )
+    bible.save(sdir)
+
+    ep_paths: list[Path] = []
+    for ep in episodes:
+        ep_no = ep["episode_number"]
+        proj = plan_webtoon_project(
+            ep["text"],
+            input_mode="novel",
+            art_style=art_style,
+            aspect_preset=aspect_preset,
+            panel_count=ep["recommended_panels"],
+            engine_mode="local_fast",  # 일괄 분할 시 즉시 오프라인 초기 콘티 생성 (개별 화 열어서 Gemini 정밀 기획 가능)
+            directing_notes=directing_notes,
+            era_setting=era_info["key"],
+        )
+        proj.title = f"{bible.series_title} 제{ep_no:03d}화"
+        proj.series_dir = str(sdir)
+        proj.episode_number = ep_no
+        proj.section_count = bible.section_count
+        proj.output_color_mode = bible.output_color_mode
+        proj.era_setting = era_info["key"]
+        # 시리즈 마스터 캐릭터/배경 시트 상속
+        proj.characters = copy.deepcopy(master_chars)
+        proj.backgrounds = copy.deepcopy(master_bgs)
+        ep_path = sdir / f"ep_{ep_no:03d}.wtproj.json"
+        proj.save(ep_path)
+        ep_paths.append(ep_path)
+
+    summary = {
+        "era_key": era_info["key"],
+        "era_label": era_info["label_ko"],
+        "total_chars": len(cleaned),
+        "episode_count": len(ep_paths),
+        "total_panels": sum(ep["recommended_panels"] for ep in episodes),
+        "character_names": [c.name for c in master_chars],
+    }
+    return bible, sdir, ep_paths, summary

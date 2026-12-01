@@ -142,6 +142,7 @@ def _run_single(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Local RTX Diffusers + IP-Adapter Worker")
     parser.add_argument("--prompt", default="")
+    parser.add_argument("--negative-prompt", default="")
     parser.add_argument("--output", default="")
     parser.add_argument("--width", type=int, default=768)
     parser.add_argument("--height", type=int, default=1152)
@@ -192,6 +193,7 @@ def main() -> int:
         pipe,
         {
             "prompt": args.prompt,
+            "negative_prompt": args.negative_prompt or DEFAULT_NEGATIVE,
             "output": args.output,
             "width": args.width,
             "height": args.height,

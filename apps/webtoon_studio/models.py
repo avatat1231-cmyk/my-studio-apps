@@ -48,6 +48,14 @@ ART_STYLES: list[tuple[str, str]] = [
     ("clean_daily", "깔끔한 일상툰/감성 컷툰 (파스텔 톤 · 읽기 편한 스타일)"),
 ]
 
+ERA_PRESETS: list[tuple[str, str]] = [
+    ("auto", "🔍 시대 자동 감지 (원고 분석 — 추천)"),
+    ("historical_ming", "🏮 고전 명나라·중국 사극 (한푸·누각·사찰 · 현대 요소 차단)"),
+    ("historical_joseon", "🏯 고전 조선·한국 사극 (한복·한옥·기와 · 현대 요소 차단)"),
+    ("modern", "🏙 현대극 (서울·일상·오피스·스릴러)"),
+    ("scifi_fantasy", "✨ 판타지 / SF / 무협"),
+]
+
 ASPECT_PRESETS: list[tuple[str, str, tuple[int, int]]] = [
     ("webtoon_vertical", "세로 스크롤 웹툰 (9:16 · 720×1280)", (720, 1280)),
     ("manga_print_80s", "80년대 만화책 규격 (인쇄·학생 배포용 4컷/페이지 · 3:4)", (768, 1024)),
@@ -169,6 +177,7 @@ class WebtoonProject:
     source_image_path: str = ""
     art_style: str = "korean_webtoon"
     aspect_preset: str = "webtoon_vertical"
+    era_setting: str = "auto"  # auto | historical_ming | historical_joseon | modern | scifi_fantasy
     directing_notes: str = ""
     style_ref_images: list[str] = field(default_factory=list)
     synopsis: str = ""
@@ -406,6 +415,7 @@ class WebtoonProject:
             source_image_path=str(data.get("source_image_path") or ""),
             art_style=str(data.get("art_style") or "korean_webtoon"),
             aspect_preset=str(data.get("aspect_preset") or "webtoon_vertical"),
+            era_setting=str(data.get("era_setting") or "auto"),
             directing_notes=str(data.get("directing_notes") or ""),
             style_ref_images=[str(x) for x in data.get("style_ref_images", []) if str(x)],
             synopsis=str(data.get("synopsis") or ""),
