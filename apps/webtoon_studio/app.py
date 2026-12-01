@@ -664,7 +664,7 @@ class WebtoonStudioWindow(QMainWindow):
         self.src_img_input.setPlaceholderText("(사진→웹툰 모드 또는 참조 이미지) 로컬 사진/그림 파일 선택 또는 창으로 드래그")
         btn_pick_img = QPushButton("이미지 선택...")
         btn_pick_img.clicked.connect(self._pick_source_image)
-        btn_load_txt = QPushButton("원고 열기 (.txt/.md/.hwp/.hwpx)...")
+        btn_load_txt = QPushButton("원고 열기 (.pdf/.hwp/.md/.txt)...")
         btn_load_txt.clicked.connect(self._load_novel_txt)
         img_row.addWidget(QLabel("원본 이미지:"))
         img_row.addWidget(self.src_img_input, 1)
@@ -674,7 +674,7 @@ class WebtoonStudioWindow(QMainWindow):
 
         self.source_text_edit = QPlainTextEdit()
         self.source_text_edit.setPlaceholderText(
-            "• [소설→웹툰화]: 소설 텍스트를 붙여넣거나 .txt / .md / .hwp / .hwpx / .docx 파일을 끌어다 놓으세요.\n"
+            "• [소설→웹툰화]: 소설 텍스트를 붙여넣거나 .pdf / .hwp / .hwpx / .md / .txt / .docx 파일을 끌어다 놓으세요.\n"
             "• [콘셉트 창작]: 예) '조선시대 서당에서 시를 쓰던 소녀가 현대의 국어 교실로 타임슬립하는 감동 성장 웹툰'\n"
             "• [사진→웹툰화]: 위에서 사진/그림을 선택하고 아래에 넣고 싶은 대사나 장면 설명(선택)을 적어주세요."
         )
@@ -1289,7 +1289,7 @@ class WebtoonStudioWindow(QMainWindow):
 
     def _update_step_guide(self, tab_idx: int) -> None:
         guides = {
-            0: "💡 1단계 안내: 소설(.hwp/.hwpx/.md/.txt)·콘셉트·사진을 올리고 [✨ 1단계 기획]을 누르세요. (5,000자 1화 = 40~60컷 · 4~6영역 분할 추천 | 자세한 설명은 우측 상단 ❓사용법)",
+            0: "💡 1단계 안내: 소설(.pdf/.hwp/.hwpx/.md/.txt)·콘셉트·사진을 올리고 [✨ 1단계 기획]을 누르세요. (5,000자 1화 = 40~60컷 · 4~6영역 분할 추천 | 자세한 설명은 우측 상단 ❓사용법)",
             1: "💡 2단계 안내: 주인공 성별 고정 확인 → [🎨 캐릭터 시트 그리기] → [🔒 RTX 얼굴 고정] ON → 장편(1~120화)은 상단 [📚 시리즈/회차]에서 시리즈로 묶어 관리하세요.",
             2: "💡 3단계 안내: 좌측에서 [작업 영역(기·승·전·결)]을 고른 뒤 [📑 선택 영역 4단계] 또는 [🎯 선택 단계만 영역 일괄(스케치/선따기 전용)]을 실행하세요.",
             3: "💡 4단계 안내: 하단에서 [출력 단계(콘티/스케치/선화/채색)]와 [저장 색상(컬러/흑백)]을 고른 뒤 영역별 PNG 또는 80년대 만화책 A4 PDF로 내보내세요.",
@@ -1554,7 +1554,7 @@ class WebtoonStudioWindow(QMainWindow):
             self,
             "소설/원고 파일 열기",
             "",
-            "원고 문서 (*.txt *.md *.markdown *.hwp *.hwpx *.docx);;한글 문서 (*.hwp *.hwpx);;마크다운/텍스트 (*.md *.txt);;모든 파일 (*.*)",
+            "원고 문서 (*.pdf *.hwp *.hwpx *.md *.markdown *.txt *.docx);;PDF 문서 (*.pdf);;한글 문서 (*.hwp *.hwpx);;마크다운/텍스트 (*.md *.txt);;모든 파일 (*.*)",
         )
         if not path:
             return

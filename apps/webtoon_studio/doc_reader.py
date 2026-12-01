@@ -9,7 +9,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-TEXT_DOC_EXTENSIONS: set[str] = {".txt", ".md", ".markdown", ".hwp", ".hwpx", ".docx"}
+TEXT_DOC_EXTENSIONS: set[str] = {".txt", ".md", ".markdown", ".hwp", ".hwpx", ".docx", ".pdf"}
 
 # HWP 5.0 확장/인라인 제어 문자(8 UTF-16 코드유닛 = 16바이트 차지)
 _HWP_EXTENDED_CTRL = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
@@ -241,8 +241,27 @@ def _read_docx(path: Path) -> str:
     return "\n".join(paragraphs).strip()
 
 
+def _read_pdf(path: Path) -> str:
+    """PDF 파일에서 페이지별 본문 텍스트를 추출합니다 (PyMuPDF 사용)."""
+    import pymupdf
+
+    pages_text: list[str] = []
+    with pymupdf.open(str(path)) as doc:
+        for page in doc:
+            txt = (page.get_text("text") or "").strip()
+            if txt:
+                pages_text.append(txt)
+    joined = "\n\n".join(pages_text).strip()
+    if not joined:
+        raise ValueError(
+            f"PDF에서 추출할 텍스트가 없습니다 (스캔된 이미지 PDF일 수 있습니다): {path.name}\n"
+            "스캔 PDF는 PDF Studio에서 텍스트/OCR 변환 후 불러와 주세요."
+        )
+    return joined
+
+
 def load_story_document(path: Path | str) -> str:
-    """지원하는 소설/원고 문서(.txt, .md, .hwp, .hwpx, .docx)에서 본문 텍스트를 읽어 반환합니다."""
+    """지원하는 소설/원고 문서(.txt, .md, .hwp, .hwpx, .docx, .pdf)에서 본문 텍스트를 읽어 반환합니다."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"파일을 찾을 수 없습니다: {p}")
@@ -257,4 +276,6 @@ def load_story_document(path: Path | str) -> str:
         return _read_hwp(p)
     if ext == ".docx":
         return _read_docx(p)
+    if ext == ".pdf":
+        return _read_pdf(p)
     return _read_plain_text(p).strip()

@@ -227,6 +227,19 @@ class WebtoonStudioTests(unittest.TestCase):
             raw_hwp = "사랑손님과 어머니".encode("utf-16le")
             self.assertEqual(_decode_hwp_para_text(raw_hwp), "사랑손님과 어머니")
 
+            # 5) PDF (.pdf) 텍스트 추출 검증
+            pdf_path = root / "novel.pdf"
+            doc = pymupdf.open()
+            p1 = doc.new_page()
+            p1.insert_text((72, 72), "Chapter 1: Morning in Seoul")
+            p2 = doc.new_page()
+            p2.insert_text((72, 72), "Chapter 2: The Red Warning")
+            doc.save(str(pdf_path))
+            doc.close()
+            pdf_txt = load_story_document(pdf_path)
+            self.assertIn("Morning in Seoul", pdf_txt)
+            self.assertIn("The Red Warning", pdf_txt)
+
     def test_section_partitioning_and_split_vertical_export(self) -> None:
         from apps.webtoon_studio.stylizer import export_vertical_scroll_by_sections
 
