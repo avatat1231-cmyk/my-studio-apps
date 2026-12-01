@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import os
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QImage, QPixmap
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -54,6 +56,7 @@ from apps.webtoon_studio.ai_engine import (
     generate_stage_artwork,
     load_studio_settings,
     plan_webtoon_project,
+    record_recent_entry,
     resolve_effective_engine,
     save_studio_settings,
 )
@@ -613,9 +616,138 @@ class WebtoonStudioWindow(QMainWindow):
         self._timeline_steps_cache: list[dict] = []
 
         self._setup_ui()
+        self._setup_menu_bar()
         self._apply_style()
-        self._try_resume_last_project()
-        self._refresh_all_views()
+        # 앱 실행 시 항상 깨끗한 빈 상태로 시작 (이전 작업은 메뉴 [최근 연 파일/폴더] 또는 [열기]/[시리즈]로 불러오기)
+        self._reset_workspace_clean(status_msg="새 작업 준비됨 — 원고를 열거나 [파일 → 최근 연 파일/폴더]·[📚 시리즈/회차]로 이전 작업을 불러오세요.")
+
+    # ------------------------------------------------------------------
+    # 상단 메뉴바 (파일 · 최근 연 파일 · 최근 연 폴더 · 도움말)
+    # ------------------------------------------------------------------
+    def _setup_menu_bar(self) -> None:
+        mbar = self.menuBar()
+        file_menu = mbar.addMenu("파일(&F)")
+
+        act_new = QAction("🆕 새 작업 (메모리 초기화)", self)
+        act_new.setShortcut("Ctrl+N")
+        act_new.triggered.connect(self._new_project)
+        file_menu.addAction(act_new)
+
+        act_open = QAction("📂 프로젝트 열기...", self)
+        act_open.setShortcut("Ctrl+O")
+        act_open.triggered.connect(self._open_project)
+        file_menu.addAction(act_open)
+
+        act_series = QAction("📚 시리즈 · 회차 관리...", self)
+        act_series.triggered.connect(self._open_series_manager)
+        file_menu.addAction(act_series)
+
+        file_menu.addSeparator()
+        self.recent_files_menu = file_menu.addMenu("🕒 최근 연 파일")
+        self.recent_folders_menu = file_menu.addMenu("📁 최근 연 폴더")
+        file_menu.addSeparator()
+
+        act_save = QAction("💾 저장", self)
+        act_save.setShortcut("Ctrl+S")
+        act_save.triggered.connect(self._save_project)
+        file_menu.addAction(act_save)
+
+        act_save_as = QAction("💾 다른 이름으로 저장...", self)
+        act_save_as.setShortcut("Ctrl+Shift+S")
+        act_save_as.triggered.connect(self._save_project_as)
+        file_menu.addAction(act_save_as)
+
+        file_menu.addSeparator()
+        act_quit = QAction("종료", self)
+        act_quit.triggered.connect(self.close)
+        file_menu.addAction(act_quit)
+
+        help_menu = mbar.addMenu("도움말(&H)")
+        act_help = QAction("❓ 사용법 및 작업 과정 (F1)", self)
+        act_help.triggered.connect(self._open_help_guide)
+        help_menu.addAction(act_help)
+
+        self._rebuild_recent_menus()
+
+    def _rebuild_recent_menus(self) -> None:
+        if not hasattr(self, "recent_files_menu"):
+            return
+        self.recent_files_menu.clear()
+        r_files = [str(x) for x in self._settings.get("recent_files", []) if str(x)]
+        if r_files:
+            for fp in r_files:
+                p = Path(fp)
+                label = f"{p.name}   ({p.parent})"
+                act = QAction(label, self)
+                act.triggered.connect(lambda _checked=False, path_str=fp: self._load_project_from_path(path_str))
+                self.recent_files_menu.addAction(act)
+            self.recent_files_menu.addSeparator()
+            act_clear_f = QAction("최근 파일 목록 비우기", self)
+            act_clear_f.triggered.connect(self._clear_recent_files)
+            self.recent_files_menu.addAction(act_clear_f)
+        else:
+            empty_f = QAction("(최근 연 파일 없음)", self)
+            empty_f.setEnabled(False)
+            self.recent_files_menu.addAction(empty_f)
+
+        self.recent_folders_menu.clear()
+        r_folders = [str(x) for x in self._settings.get("recent_folders", []) if str(x)]
+        if r_folders:
+            for dp in r_folders:
+                act = QAction(dp, self)
+                act.triggered.connect(lambda _checked=False, dir_str=dp: self._open_recent_folder(dir_str))
+                self.recent_folders_menu.addAction(act)
+            self.recent_folders_menu.addSeparator()
+            act_clear_d = QAction("최근 폴더 목록 비우기", self)
+            act_clear_d.triggered.connect(self._clear_recent_folders)
+            self.recent_folders_menu.addAction(act_clear_d)
+        else:
+            empty_d = QAction("(최근 연 폴더 없음)", self)
+            empty_d.setEnabled(False)
+            self.recent_folders_menu.addAction(empty_d)
+
+        # 상단 툴바 '최근 작업' 드롭다운 버튼 메뉴도 동일하게 동기화
+        if hasattr(self, "recent_btn_menu"):
+            self.recent_btn_menu.clear()
+            sub_f = self.recent_btn_menu.addMenu("🕒 최근 연 파일")
+            for a in self.recent_files_menu.actions():
+                sub_f.addAction(a)
+            sub_d = self.recent_btn_menu.addMenu("📁 최근 연 폴더")
+            for a in self.recent_folders_menu.actions():
+                sub_d.addAction(a)
+
+    def _clear_recent_files(self) -> None:
+        self._settings["recent_files"] = []
+        save_studio_settings(self._settings)
+        self._rebuild_recent_menus()
+
+    def _clear_recent_folders(self) -> None:
+        self._settings["recent_folders"] = []
+        save_studio_settings(self._settings)
+        self._rebuild_recent_menus()
+
+    def _open_recent_folder(self, folder_str: str) -> None:
+        folder = Path(folder_str)
+        if not folder.exists():
+            QMessageBox.warning(self, "폴더 없음", f"폴더를 찾을 수 없습니다:\n{folder_str}")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"폴더에서 프로젝트/원고 열기 ({folder.name})",
+            str(folder),
+            "Webtoon 프로젝트 및 원고 (*.wtproj.json *.json *.pdf *.hwp *.hwpx *.md *.txt *.docx);;Webtoon 프로젝트 (*.wtproj.json *.json);;모든 파일 (*.*)",
+        )
+        if not path:
+            return
+        p = Path(path)
+        if p.suffix.lower() == ".json":
+            self._load_project_from_path(p)
+        else:
+            try:
+                txt = load_story_document(p)
+                self._after_novel_loaded(p, txt)
+            except Exception as exc:
+                QMessageBox.critical(self, "문서 불러오기 실패", str(exc))
 
     # ------------------------------------------------------------------
     # 전체 UI 레이아웃
@@ -633,11 +765,16 @@ class WebtoonStudioWindow(QMainWindow):
         btn_series.setStyleSheet("background: #4f46e5; color: #ffffff; font-weight: bold;")
         btn_series.setToolTip("1~120화 장편 시리즈 마스터 설정집·회차 관리·다음 화 자동 상속·단행본 PDF")
         btn_series.clicked.connect(self._open_series_manager)
-        btn_new = QPushButton("새 작업")
+        btn_new = QPushButton("🆕 새 작업")
+        btn_new.setToolTip("기존 작업 내용을 메모리에서 완전히 제거하고 깨끗한 새 작업을 시작합니다 (Ctrl+N)")
         btn_new.clicked.connect(self._new_project)
-        btn_open = QPushButton("열기...")
+        btn_open = QPushButton("📂 열기...")
         btn_open.clicked.connect(self._open_project)
-        btn_save = QPushButton("저장")
+        btn_recent = QPushButton("🕒 최근")
+        btn_recent.setToolTip("최근 연 프로젝트 파일 및 최근 연 폴더에서 바로 이어하기")
+        self.recent_btn_menu = QMenu(btn_recent)
+        btn_recent.setMenu(self.recent_btn_menu)
+        btn_save = QPushButton("💾 저장")
         btn_save.clicked.connect(self._save_project)
 
         self.engine_combo = QComboBox()
@@ -673,6 +810,7 @@ class WebtoonStudioWindow(QMainWindow):
         top_bar.addWidget(btn_series)
         top_bar.addWidget(btn_new)
         top_bar.addWidget(btn_open)
+        top_bar.addWidget(btn_recent)
         top_bar.addWidget(btn_save)
         top_bar.addSpacing(8)
         top_bar.addWidget(QLabel("엔진:"))
@@ -1472,8 +1610,8 @@ class WebtoonStudioWindow(QMainWindow):
             try:
                 self._project = WebtoonProject.load(dlg.opened_episode_path)
                 self._project_path = dlg.opened_episode_path
-                self._settings["last_project_path"] = str(self._project_path)
-                save_studio_settings(self._settings)
+                record_recent_entry(self._settings, file_path=self._project_path)
+                self._rebuild_recent_menus()
                 self._refresh_all_views()
                 self.status_lbl.setText(
                     f"시리즈 회차 열림: {self._project.title} (제{self._project.episode_number:03d}화)"
@@ -1500,61 +1638,108 @@ class WebtoonStudioWindow(QMainWindow):
             f"🔄 시리즈 마스터 '{bible.series_title}' 동기화 완료 (인물 {len(bible.characters)}명 · 배경 {len(bible.backgrounds)}개)"
         )
 
-    def _new_project(self) -> None:
+    def _has_active_work(self) -> bool:
+        return bool(
+            self._project.panels
+            or self._project.characters
+            or self._project.backgrounds
+            or self.source_text_edit.toPlainText().strip()
+            or self.src_img_input.text().strip()
+        )
+
+    def _reset_workspace_clean(self, status_msg: str = "새 작업을 시작했습니다. (기존 작업 내용 메모리 초기화 완료)") -> None:
+        """메모리와 모든 UI 입력·목록·미리보기에서 이전 작업 내용을 완전히 제거합니다."""
         self._project = WebtoonProject()
         self._project_path = None
-        self._settings["last_project_path"] = ""
-        save_studio_settings(self._settings)
+        self._last_export_path = None
+        self._active_stage = "color"
+        self._timeline_steps_cache = []
+        self._syncing_ui = True
+        self.rb_novel.setChecked(True)
+        self.panel_count_spin.setValue(6)
+        self.dir_preset_combo.setCurrentIndex(0)
+        self.source_text_edit.clear()
+        self.src_img_input.clear()
+        self._syncing_ui = False
         self._refresh_all_views()
-        self.status_lbl.setText("새 프로젝트를 시작했습니다.")
+        self.tabs.setCurrentIndex(0)
+        gc.collect()
+        self.status_lbl.setText(status_msg)
+
+    def _new_project(self) -> None:
+        if self._has_active_work():
+            box = QMessageBox(self)
+            box.setWindowTitle("새 작업 시작")
+            box.setText("현재 작업 내용을 저장한 뒤 새 작업을 시작할까요?\n새 작업을 시작하면 기존 작업 내용은 메모리에서 완전히 제거됩니다.")
+            btn_save_new = box.addButton("💾 저장 후 새 작업", QMessageBox.ButtonRole.AcceptRole)
+            btn_discard = box.addButton("🗑 저장 안 하고 비우기", QMessageBox.ButtonRole.DestructiveRole)
+            btn_cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == btn_cancel:
+                return
+            if clicked == btn_save_new:
+                if not self._save_project():
+                    return
+        self._reset_workspace_clean()
+
+    def _load_project_from_path(self, path: Path | str) -> bool:
+        target = Path(path)
+        if not target.exists():
+            QMessageBox.warning(self, "파일 없음", f"프로젝트 파일을 찾을 수 없습니다:\n{target}")
+            return False
+        try:
+            loaded = WebtoonProject.load(target)
+        except Exception as exc:
+            QMessageBox.critical(self, "열기 실패", str(exc))
+            return False
+        self._project = loaded
+        self._project_path = target
+        self._last_export_path = None
+        record_recent_entry(self._settings, file_path=target)
+        self._rebuild_recent_menus()
+        self._refresh_all_views()
+        self.status_lbl.setText(f"프로젝트를 열었습니다: {target.name}")
+        return True
 
     def _open_project(self) -> None:
+        start_dir = str(PROJECTS_DIR)
+        r_folders = self._settings.get("recent_folders", [])
+        if r_folders and Path(r_folders[0]).exists():
+            start_dir = str(r_folders[0])
         path, _ = QFileDialog.getOpenFileName(
-            self, "웹툰 프로젝트 열기", str(PROJECTS_DIR), "Webtoon 프로젝트 (*.wtproj.json *.json)"
+            self, "웹툰 프로젝트 열기", start_dir, "Webtoon 프로젝트 (*.wtproj.json *.json)"
         )
         if not path:
             return
-        try:
-            self._project = WebtoonProject.load(path)
-            self._project_path = Path(path)
-            self._settings["last_project_path"] = str(self._project_path)
-            save_studio_settings(self._settings)
-            self._refresh_all_views()
-            self.status_lbl.setText(f"프로젝트를 열었습니다: {self._project_path.name}")
-        except Exception as exc:
-            QMessageBox.critical(self, "열기 실패", str(exc))
+        self._load_project_from_path(path)
 
-    def _save_project(self) -> None:
+    def _save_project(self) -> bool:
         target = self._project_path
         if target is None:
-            PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-            path, _ = QFileDialog.getSaveFileName(
-                self,
-                "웹툰 프로젝트 저장",
-                str(PROJECTS_DIR / f"{self._project.title}.wtproj.json"),
-                "Webtoon 프로젝트 (*.wtproj.json)",
-            )
-            if not path:
-                return
-            target = Path(path)
+            return self._save_project_as()
         self._sync_project_meta_from_ui()
         self._project.last_saved_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._project.save(target)
         self._project_path = target
-        self._settings["last_project_path"] = str(target)
-        save_studio_settings(self._settings)
+        record_recent_entry(self._settings, file_path=target)
+        self._rebuild_recent_menus()
         self._refresh_timeline_bar()
         self.status_lbl.setText(f"프로젝트 저장 완료: {target.name}")
+        return True
 
-    def _try_resume_last_project(self) -> None:
-        last_p = str(self._settings.get("last_project_path") or "").strip()
-        if last_p and Path(last_p).exists():
-            try:
-                self._project = WebtoonProject.load(last_p)
-                self._project_path = Path(last_p)
-                self.status_lbl.setText(f"이전 작업을 자동으로 불러왔습니다: {self._project.title}")
-            except Exception:
-                pass
+    def _save_project_as(self) -> bool:
+        PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "웹툰 프로젝트 저장",
+            str(PROJECTS_DIR / f"{self._project.title}.wtproj.json"),
+            "Webtoon 프로젝트 (*.wtproj.json)",
+        )
+        if not path:
+            return False
+        self._project_path = Path(path)
+        return self._save_project()
 
     def _current_step_key(self) -> str:
         tab_idx = self.tabs.currentIndex()
@@ -1579,8 +1764,8 @@ class WebtoonStudioWindow(QMainWindow):
             self._project_path = PROJECTS_DIR / f"{safe}_autosave.wtproj.json"
         try:
             self._project.save(self._project_path)
-            self._settings["last_project_path"] = str(self._project_path)
-            save_studio_settings(self._settings)
+            record_recent_entry(self._settings, file_path=self._project_path)
+            self._rebuild_recent_menus()
         except OSError:
             pass
         self._refresh_timeline_bar()
@@ -1604,8 +1789,8 @@ class WebtoonStudioWindow(QMainWindow):
             self._project_path = ckpt
         else:
             self._project.save(self._project_path)
-        self._settings["last_project_path"] = str(self._project_path)
-        save_studio_settings(self._settings)
+        record_recent_entry(self._settings, file_path=self._project_path)
+        self._rebuild_recent_menus()
         self._refresh_timeline_bar()
         self.status_lbl.setText(f"💾 중간 저장 완료: {ckpt.name}")
 
@@ -1762,6 +1947,8 @@ class WebtoonStudioWindow(QMainWindow):
         if ep_paths:
             self._project = WebtoonProject.load(ep_paths[0])
             self._project_path = ep_paths[0]
+            record_recent_entry(self._settings, file_path=ep_paths[0], folder_path=sdir)
+            self._rebuild_recent_menus()
             self._refresh_all_views()
             self.tabs.setCurrentIndex(1)
 
@@ -1780,6 +1967,8 @@ class WebtoonStudioWindow(QMainWindow):
         )
 
     def _after_novel_loaded(self, file_path: Path, text: str) -> None:
+        record_recent_entry(self._settings, folder_path=file_path.parent)
+        self._rebuild_recent_menus()
         self.source_text_edit.setPlainText(text)
         self.rb_novel.setChecked(True)
         era = detect_story_era(text, override="auto")
@@ -2786,8 +2975,7 @@ class WebtoonStudioWindow(QMainWindow):
         self._syncing_ui = True
         self.proj_title_edit.setText(self._project.title)
         self.proj_synopsis_edit.setPlainText(self._project.synopsis)
-        if self._project.source_text:
-            self.source_text_edit.setPlainText(self._project.source_text)
+        self.source_text_edit.setPlainText(self._project.source_text)
         self.src_img_input.setText(self._project.source_image_path)
         self.dir_notes_edit.setText(self._project.directing_notes)
         ei = self.era_combo.findData(self._project.era_setting)
@@ -2822,11 +3010,29 @@ class WebtoonStudioWindow(QMainWindow):
             self.char_list.addItem(f"{c.name} ({c.role})")
         if self._project.characters:
             self.char_list.setCurrentRow(0)
+        else:
+            self._syncing_ui = True
+            self.char_name_edit.clear()
+            self.char_role_edit.clear()
+            self.char_gender_combo.setCurrentIndex(0)
+            self.char_app_edit.clear()
+            self.char_preview.clear()
+            self.char_preview.setText("캐릭터 시트 미리보기")
+            self._syncing_ui = False
+
         self.bg_list.clear()
         for b in self._project.backgrounds:
             self.bg_list.addItem(f"{b.name} — {b.mood}")
         if self._project.backgrounds:
             self.bg_list.setCurrentRow(0)
+        else:
+            self._syncing_ui = True
+            self.bg_name_edit.clear()
+            self.bg_mood_edit.clear()
+            self.bg_desc_edit.clear()
+            self.bg_preview.clear()
+            self.bg_preview.setText("배경 시트 미리보기")
+            self._syncing_ui = False
 
     def _refresh_panel_lists(self) -> None:
         self._refresh_section_combo()
@@ -2838,6 +3044,22 @@ class WebtoonStudioWindow(QMainWindow):
         if self._project.panels:
             self.compose_panel_combo.setCurrentIndex(0)
             self._on_compose_panel_changed(0)
+        else:
+            self._syncing_ui = True
+            self.panel_title_edit.clear()
+            self.panel_camera_edit.clear()
+            self.panel_desc_edit.clear()
+            self.panel_prompt_edit.clear()
+            self.stage_preview.clear()
+            self.stage_preview.setText("생성된 컷 이미지 미리보기")
+            self.compose_preview.clear()
+            self.compose_preview.setText("연출·대사 미리보기")
+            self.bubble_list.clear()
+            self.sfx_list.clear()
+            self.b_text_edit.clear()
+            self.s_text_edit.clear()
+            self.effect_combo.setCurrentIndex(0)
+            self._syncing_ui = False
 
     def _on_tab_changed(self, idx: int) -> None:
         self._update_step_guide(idx)

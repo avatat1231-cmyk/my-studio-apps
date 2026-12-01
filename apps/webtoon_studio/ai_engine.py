@@ -62,6 +62,8 @@ def load_studio_settings() -> dict:
         "gemini_text_model": "gemini-3.5-flash",
         "gemini_image_model": "gemini-3.1-flash-image",
         "local_sd_model": "cagliostrolab/animagine-xl-3.1",
+        "recent_files": [],
+        "recent_folders": [],
     }
     if SETTINGS_PATH.exists():
         try:
@@ -70,10 +72,39 @@ def load_studio_settings() -> dict:
                 defaults.update({k: v for k, v in saved.items() if v is not None})
         except (OSError, ValueError):
             pass
+    if not isinstance(defaults.get("recent_files"), list):
+        defaults["recent_files"] = []
+    if not isinstance(defaults.get("recent_folders"), list):
+        defaults["recent_folders"] = []
     # 구버전 gemini-2.5-flash가 저장되어 있으면 최신 gemini-3.5-flash로 자동 승격
     if defaults.get("gemini_text_model") in ("gemini-2.5-flash", "gemini-3.8-flash"):
         defaults["gemini_text_model"] = "gemini-3.5-flash"
     return defaults
+
+
+def record_recent_entry(
+    settings: dict,
+    *,
+    file_path: Path | str | None = None,
+    folder_path: Path | str | None = None,
+    max_files: int = 10,
+    max_folders: int = 8,
+) -> dict:
+    """최근 연 프로젝트 파일(.wtproj.json)과 폴더 목록을 최신순으로 중복 없이 갱신합니다."""
+    if file_path:
+        fp = str(Path(file_path))
+        files = [str(x) for x in settings.get("recent_files", []) if str(x) and str(x) != fp]
+        files.insert(0, fp)
+        settings["recent_files"] = files[:max_files]
+        if not folder_path:
+            folder_path = Path(file_path).parent
+    if folder_path:
+        dp = str(Path(folder_path))
+        folders = [str(x) for x in settings.get("recent_folders", []) if str(x) and str(x) != dp]
+        folders.insert(0, dp)
+        settings["recent_folders"] = folders[:max_folders]
+    save_studio_settings(settings)
+    return settings
 
 
 def save_studio_settings(settings: dict) -> None:

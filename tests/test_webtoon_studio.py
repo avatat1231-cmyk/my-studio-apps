@@ -504,6 +504,22 @@ class WebtoonStudioTests(unittest.TestCase):
             self.assertGreaterEqual(len(ep1.panels), 6)
             self.assertIn("Ming dynasty", ep1.panels[0].visual_prompt)
 
+    def test_recent_files_and_folders_tracking(self) -> None:
+        from unittest.mock import patch
+
+        from apps.webtoon_studio.ai_engine import record_recent_entry
+
+        settings = {"recent_files": [], "recent_folders": []}
+        with patch("apps.webtoon_studio.ai_engine.save_studio_settings"):
+            record_recent_entry(settings, file_path=r"C:\work\series_a\ep_001.wtproj.json")
+            record_recent_entry(settings, file_path=r"C:\work\series_b\ep_002.wtproj.json")
+            record_recent_entry(settings, file_path=r"C:\work\series_a\ep_001.wtproj.json")
+
+        self.assertEqual(len(settings["recent_files"]), 2)
+        self.assertTrue(settings["recent_files"][0].endswith("ep_001.wtproj.json"))
+        self.assertEqual(len(settings["recent_folders"]), 2)
+        self.assertTrue(settings["recent_folders"][0].endswith("series_a"))
+
 
 if __name__ == "__main__":
     unittest.main()
