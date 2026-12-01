@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QTabWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -403,6 +404,46 @@ class _SeriesManagerDialog(QDialog):
         QMessageBox.information(self, "단행본 내보내기 완료", f"총 {len(ep_paths)}개 회차를 묶어 저장했습니다:\n{saved}")
 
 
+class _HelpGuideDialog(QDialog):
+    """Webtoon Studio 내장 작업 과정 안내 & README.md 마크다운 뷰어."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("❓ Webtoon Studio 작업 과정 및 사용 설명서")
+        self.resize(780, 620)
+        layout = QVBoxLayout(self)
+
+        quick = QLabel(
+            "⚡ 빠른 작업 흐름:  "
+            "① 원고(.hwp/.md/.txt) 드래그·기획  →  "
+            "② 캐릭터 시트 생성 + 🔒얼굴 고정 + 📚시리즈 묶기  →  "
+            "③ 영역별(기·승·전·결) 또는 특정 단계 작화  →  "
+            "④ 출력 단계·컬러/흑백 선택 후 PNG/PDF 저장"
+        )
+        quick.setWordWrap(True)
+        quick.setStyleSheet(
+            "background: #eef2ff; color: #312e81; border: 1px solid #c7d2fe; "
+            "border-radius: 6px; padding: 8px 10px; font-weight: 600; font-size: 12px;"
+        )
+        layout.addWidget(quick)
+
+        viewer = QTextBrowser()
+        viewer.setOpenExternalLinks(True)
+        readme_path = Path(__file__).resolve().parent / "README.md"
+        if readme_path.exists():
+            viewer.setMarkdown(readme_path.read_text(encoding="utf-8"))
+        else:
+            viewer.setPlainText("사용 설명서(README.md) 파일을 찾을 수 없습니다.")
+        layout.addWidget(viewer, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch()
+        btn_close = QPushButton("닫기")
+        btn_close.clicked.connect(self.accept)
+        close_row.addWidget(btn_close)
+        layout.addLayout(close_row)
+
+
 class WebtoonStudioWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -476,6 +517,12 @@ class WebtoonStudioWindow(QMainWindow):
         btn_api = QPushButton("🔑 API/GPU 설정")
         btn_api.clicked.connect(self._open_api_dialog)
 
+        btn_help = QPushButton("❓ 사용법")
+        btn_help.setStyleSheet("background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; font-weight: bold;")
+        btn_help.setToolTip("Webtoon Studio 전체 작업 과정 및 사용 설명서 열기 (F1)")
+        btn_help.setShortcut("F1")
+        btn_help.clicked.connect(self._open_help_guide)
+
         top_bar.addWidget(btn_series)
         top_bar.addWidget(btn_new)
         top_bar.addWidget(btn_open)
@@ -488,6 +535,7 @@ class WebtoonStudioWindow(QMainWindow):
         top_bar.addWidget(QLabel("규격:"))
         top_bar.addWidget(self.aspect_combo)
         top_bar.addWidget(btn_api)
+        top_bar.addWidget(btn_help)
         root.addLayout(top_bar)
 
         # 7단계 인터랙티브 공정 타임라인 & 중간 저장 / 이어하기 바
@@ -548,6 +596,14 @@ class WebtoonStudioWindow(QMainWindow):
         tl_v.addLayout(resume_row)
         root.addWidget(timeline_frame)
 
+        # 현재 탭 맞춤형 1줄 작업 가이드 배너
+        self.step_guide_lbl = QLabel("")
+        self.step_guide_lbl.setStyleSheet(
+            "background: #f0f9ff; color: #0c4a6e; border: 1px solid #bae6fd; "
+            "border-radius: 6px; padding: 5px 10px; font-size: 12px;"
+        )
+        root.addWidget(self.step_guide_lbl)
+
         # 메인 4개 제작 공정 탭
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_story_tab(), "📝 1. 시작 & 스토리 구상")
@@ -556,6 +612,7 @@ class WebtoonStudioWindow(QMainWindow):
         self.tabs.addTab(self._build_compose_tab(), "💬 4. 연출 · 말풍선 · 효과음 & 내보내기")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
+        self._update_step_guide(0)
 
         # 하단 진행 상태 바
         footer = QHBoxLayout()
@@ -1225,6 +1282,19 @@ class WebtoonStudioWindow(QMainWindow):
             self._settings.update(dlg.values())
             save_studio_settings(self._settings)
             self.status_lbl.setText("AI 엔진 및 API 키 설정이 저장되었습니다.")
+
+    def _open_help_guide(self) -> None:
+        dlg = _HelpGuideDialog(self)
+        dlg.exec()
+
+    def _update_step_guide(self, tab_idx: int) -> None:
+        guides = {
+            0: "💡 1단계 안내: 소설(.hwp/.hwpx/.md/.txt)·콘셉트·사진을 올리고 [✨ 1단계 기획]을 누르세요. (5,000자 1화 = 40~60컷 · 4~6영역 분할 추천 | 자세한 설명은 우측 상단 ❓사용법)",
+            1: "💡 2단계 안내: 주인공 성별 고정 확인 → [🎨 캐릭터 시트 그리기] → [🔒 RTX 얼굴 고정] ON → 장편(1~120화)은 상단 [📚 시리즈/회차]에서 시리즈로 묶어 관리하세요.",
+            2: "💡 3단계 안내: 좌측에서 [작업 영역(기·승·전·결)]을 고른 뒤 [📑 선택 영역 4단계] 또는 [🎯 선택 단계만 영역 일괄(스케치/선따기 전용)]을 실행하세요.",
+            3: "💡 4단계 안내: 하단에서 [출력 단계(콘티/스케치/선화/채색)]와 [저장 색상(컬러/흑백)]을 고른 뒤 영역별 PNG 또는 80년대 만화책 A4 PDF로 내보내세요.",
+        }
+        self.step_guide_lbl.setText(guides.get(tab_idx, guides[0]))
 
     def _open_series_manager(self) -> None:
         self._sync_project_meta_from_ui()
@@ -2491,6 +2561,7 @@ class WebtoonStudioWindow(QMainWindow):
             self._on_compose_panel_changed(0)
 
     def _on_tab_changed(self, idx: int) -> None:
+        self._update_step_guide(idx)
         if idx == 2:
             self._refresh_stage_preview()
         elif idx == 3:
