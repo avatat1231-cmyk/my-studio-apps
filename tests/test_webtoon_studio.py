@@ -520,6 +520,190 @@ class WebtoonStudioTests(unittest.TestCase):
         self.assertEqual(len(settings["recent_folders"]), 2)
         self.assertTrue(settings["recent_folders"][0].endswith("series_a"))
 
+    def test_export_series_episodes_pdfs_per_episode(self) -> None:
+        from apps.webtoon_studio.series import (
+            create_series_from_long_novel,
+            export_series_episodes_pdfs,
+        )
+
+        para = "대명 희종황제 시절 설회분 처사가 초옥에서 글공부를 일삼고 쌍용사 노승을 찾아갔다.\n\n"
+        long_text = para * 90  # ~4,200자 -> 2화 이상 분할
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bible, _sdir, ep_paths, _summary = create_series_from_long_novel(
+                "설홍전",
+                long_text,
+                art_style="traditional_ink",
+                aspect_preset="manga_print_80s",
+                chars_per_episode=2000,
+                max_panels_per_episode=8,
+                root_dir=root / "series",
+            )
+            self.assertGreaterEqual(len(ep_paths), 2)
+            out_pdfs = export_series_episodes_pdfs(
+                ep_paths,
+                root / "exports",
+                series_title=bible.series_title,
+                manga_80s_layout=True,
+                color_mode="grayscale",
+            )
+            self.assertEqual(len(out_pdfs), len(ep_paths))
+            self.assertTrue(out_pdfs[0].name.endswith("제001화.pdf"))
+            self.assertTrue(out_pdfs[1].name.endswith("제002화.pdf"))
+            for pdf_p in out_pdfs:
+                self.assertTrue(pdf_p.exists())
+                doc = pymupdf.open(str(pdf_p))
+                self.assertGreaterEqual(len(doc), 1)
+                doc.close()
+
+    def test_from_dict_ignores_unknown_gemini_json_keys(self) -> None:
+        raw = {
+            "title": "설홍전 제001화",
+            "characters": [{"name": "설회분", "role": "주인공", "extra_field": "ignored"}],
+            "backgrounds": [{"name": "초옥", "mood": "고요함", "unknown_key": 123}],
+            "panels": [
+                {
+                    "index": 1,
+                    "-name": "bad_key_from_llm",
+                    "name": "초옥의 설회분",
+                    "scene_desc": "글공부를 한다.",
+                    "bubbles": [{"speaker": "설회분", "text": "탄식하노라", "extra_b": True}],
+                    "sfx_items": [{"text": "휘이잉", "extra_s": 99}],
+                }
+            ],
+        }
+        proj = WebtoonProject.from_dict(raw)
+        self.assertEqual(len(proj.panels), 1)
+        self.assertEqual(proj.panels[0].title, "초옥의 설회분")
+        self.assertEqual(proj.panels[0].bubbles[0].text, "탄식하노라")
+        self.assertEqual(proj.panels[0].sfx_items[0].text, "휘이잉")
+
+    def test_chunked_gemini_planning_for_large_panel_count(self) -> None:
+        from unittest.mock import patch
+
+        from apps.webtoon_studio.ai_engine import plan_story_with_gemini
+
+        calls: list[int] = []
+
+        def fake_chunk(chunk_text, **kwargs):
+            cnt = kwargs["panel_count"]
+            calls.append(cnt)
+            return {
+                "title": "설홍전 제001화",
+                "synopsis": "명나라 고전 설홍전 1화",
+                "characters": [{"name": "설회분", "role": "주인공", "gender": "male", "appearance": "Ming hanfu"}],
+                "backgrounds": [{"name": "초옥", "mood": "고요함", "description": "bamboo cottage"}],
+                "panels": [
+                    {
+                        "index": i + 1,
+                        "title": f"장면 {i + 1}",
+                        "scene_desc": chunk_text[:30],
+                        "visual_prompt": "1boy, Ming dynasty silk hanfu, bamboo cottage",
+                        "bubbles": [],
+                    }
+                    for i in range(cnt)
+                ],
+            }
+
+        src = "대명 희종황제 시절 금능 땅에 설회분 처사가 초옥에 살았다.\n" * 40
+        with patch("apps.webtoon_studio.ai_engine._resolve_gemini_text_models", return_value=["gemini-3.5-flash"]):
+            with patch("apps.webtoon_studio.ai_engine._call_gemini_plan_chunk", side_effect=fake_chunk):
+                proj = plan_story_with_gemini(
+                    src,
+                    input_mode="novel",
+                    art_style="traditional_ink",
+                    aspect_preset="manga_print_80s",
+                    panel_count=50,
+                    api_key="dummy-key",
+                )
+
+        self.assertEqual(len(calls), 4)  # 50컷 -> 4구간(13, 13, 12, 12) 분할 호출
+        self.assertEqual(sum(calls), 50)
+        self.assertEqual(len(proj.panels), 50)
+        self.assertEqual([p.index for p in proj.panels[:3]], [1, 2, 3])
+        self.assertEqual(proj.panels[-1].index, 50)
+        self.assertEqual(proj.era_setting, "historical_ming")
+
+    def test_scene_aware_multi_character_and_dynamic_action_prompts(self) -> None:
+        from apps.webtoon_studio.ai_engine import (
+            _analyze_scene_cast,
+            build_local_webtoon_prompt,
+            detect_story_era,
+        )
+
+        era = detect_story_era("대명 희종황제 시절 설회분 처사")
+
+        # 1) 부인이 처사를 위로하는 투샷 -> 1boy, 1girl 허용 & 1girl 네거티브 차단 금지 & 주인공 얼굴 덮어쓰기 OFF
+        p_wife, neg_wife = build_local_webtoon_prompt(
+            "부인이 처사를 위로하며 쌍용사 삼불 앞에 가서 빌어 보사이다 하였다.",
+            art_style="traditional_ink",
+            character_gender="male",
+            era_setting="historical_ming",
+        )
+        self.assertIn("1boy, 1girl", p_wife)
+        self.assertNotIn("1girl", neg_wife)
+        _cp, _cn, use_face_wife = _analyze_scene_cast("부인이 처사를 위로하며 말하기를", era, fallback_gender="male")
+        self.assertFalse(use_face_wife)
+
+        # 2) 노승과 처사의 합장 배례 -> 2boys (노승 + 처사)
+        p_monk, _neg_monk = build_local_webtoon_prompt(
+            "한 노승이 가사를 메고 나와 처사를 맞아 합장 배례하며 당상에 좌정하였다.",
+            art_style="traditional_ink",
+            character_gender="male",
+            era_setting="historical_ming",
+        )
+        self.assertIn("2boys", p_monk)
+        self.assertIn("Buddhist monk", p_monk)
+
+        # 3) Gemini가 작성한 영어 투샷 프롬프트에 1boy, solo나 1girl 차단을 강제 주입하지 않음
+        p_en, neg_en = build_local_webtoon_prompt(
+            "2people, 1boy, 1girl, dynamic over-the-shoulder two-shot, Ming dynasty wife comforting her scholar husband by candlelight",
+            art_style="traditional_ink",
+            character_gender="male",
+            era_setting="historical_ming",
+        )
+        self.assertNotIn("solo", p_en)
+        self.assertNotIn("1girl", neg_en)
+        self.assertIn("suit", neg_en)  # 현대 요소 차단은 계속 유지!
+
+    def test_pdf_reflow_age_fantasy_tags_and_kimono_blocking(self) -> None:
+        from apps.webtoon_studio.ai_engine import build_local_webtoon_prompt, clean_novel_text
+
+        # 1) PDF 쪽 경계에서 문장이 중간에 잘린 경우("끊지 / 말라.") 복원 검증
+        broken_pdf = "선영의 향화를 끊지\n\nII〈설홍전〉현대어역 37\n\n말라.\n부인이 눈물을 흘렸다."
+        fixed = clean_novel_text(broken_pdf)
+        self.assertIn("선영의 향화를 끊지 말라.", fixed)
+        self.assertNotIn("현대어역 37", fixed)
+
+        # 2) 일본 기모노 차단 + traditional_ink 화풍 일관성(glossy modern anime 차단) + 노인 연령 강제
+        p_old, neg_old = build_local_webtoon_prompt(
+            "나이 오십이 넘은 백발 설처사가 병상 임종 곁에서 통곡하였다.",
+            art_style="traditional_ink",
+            era_setting="historical_ming",
+        )
+        self.assertIn("sickbed", p_old)
+        self.assertIn("japanese kimono", neg_old)
+        self.assertIn("glossy modern anime", neg_old)
+        self.assertIn("teenager", neg_old)
+
+        # 3) 핵심 판타지 장면 (봉황·환생초·동굴 / 염라국·철퇴) 직접 시각화 태그 검증
+        p_phx, _ = build_local_webtoon_prompt(
+            "동지섣달 눈 덮인 동굴에 봉황이 환생초를 물고 내려와 강보에 싸인 아기를 품었다.",
+            art_style="traditional_ink",
+            era_setting="historical_ming",
+        )
+        self.assertIn("phoenix", p_phx)
+        self.assertIn("cave", p_phx)
+        self.assertIn("baby", p_phx)
+
+        p_hell, _ = build_local_webtoon_prompt(
+            "염라국 지옥 사자가 철퇴를 휘두르니 까막까치와 뱀이 들끓었다.",
+            art_style="traditional_ink",
+            era_setting="historical_ming",
+        )
+        self.assertIn("underworld", p_hell)
+        self.assertIn("iron mace", p_hell)
+
 
 if __name__ == "__main__":
     unittest.main()

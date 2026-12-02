@@ -63,10 +63,13 @@ def _load_pipeline(model_id: str, *, img2img: bool, device: str, dtype, use_ip_a
             except Exception:
                 continue
 
-    try:
-        pipe.enable_attention_slicing()
-    except Exception:
-        pass
+    # 주의: enable_attention_slicing()은 IPAdapterAttnProcessor를 덮어써 tuple.shape 오류를 유발하므로
+    # IP-Adapter가 로드되지 않았을 때만 활성화합니다 (RTX 5060 Ti 16GB는 슬라이싱 불필요).
+    if not ip_loaded:
+        try:
+            pipe.enable_attention_slicing()
+        except Exception:
+            pass
     return pipe, ip_loaded
 
 
@@ -110,20 +113,20 @@ def _run_single(
         pipe.set_ip_adapter_scale(0.0)
         extra_call["ip_adapter_image"] = Image.new("RGB", (224, 224), (128, 128, 128))
 
-    if init_img_path and Path(init_img_path).exists():
-        init_im = Image.open(init_img_path).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
-        image = pipe(
-            prompt=prompt,
-            negative_prompt=None if is_turbo else negative,
-            image=init_im,
-            strength=max(0.25, min(0.90, strength)),
-            num_inference_steps=max(2, int(steps / max(0.3, strength))) if is_turbo else steps,
-            guidance_scale=guidance,
-            generator=generator,
-            **extra_call,
-        ).images[0]
-    else:
-        image = pipe(
+    def _invoke(call_kwargs: dict):
+        if init_img_path and Path(init_img_path).exists():
+            init_im = Image.open(init_img_path).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+            return pipe(
+                prompt=prompt,
+                negative_prompt=None if is_turbo else negative,
+                image=init_im,
+                strength=max(0.25, min(0.90, strength)),
+                num_inference_steps=max(2, int(steps / max(0.3, strength))) if is_turbo else steps,
+                guidance_scale=guidance,
+                generator=generator,
+                **call_kwargs,
+            ).images[0]
+        return pipe(
             prompt=prompt,
             negative_prompt=None if is_turbo else negative,
             width=w,
@@ -131,8 +134,21 @@ def _run_single(
             num_inference_steps=steps,
             guidance_scale=guidance,
             generator=generator,
-            **extra_call,
+            **call_kwargs,
         ).images[0]
+
+    try:
+        image = _invoke(extra_call)
+    except Exception as exc:
+        if ip_loaded and "ip_adapter_image" in extra_call:
+            print(f"STATUS:IP-Adapter 호환 폴백 전환 후 재시도: {exc}", flush=True)
+            try:
+                pipe.unload_ip_adapter()
+            except Exception:
+                pass
+            image = _invoke({})
+        else:
+            raise
 
     image.save(str(out_path), format="PNG")
     print(f"SAVED:{out_path}", flush=True)

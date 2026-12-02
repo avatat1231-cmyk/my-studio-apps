@@ -83,6 +83,7 @@ from apps.webtoon_studio.series import (
     create_next_episode,
     create_series_from_long_novel,
     create_series_from_project,
+    export_series_episodes_pdfs,
     export_series_omnibus_pdf,
     list_all_series,
     list_series_episodes,
@@ -101,6 +102,7 @@ from shared.runtime import ensure_utf8_console
 WORK_ASSETS_DIR = Path(__file__).resolve().parent / "workspace_assets"
 PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
 CHECKPOINTS_DIR = PROJECTS_DIR / "checkpoints"
+EXPORTS_DIR = Path(__file__).resolve().parent / "exports"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
@@ -395,12 +397,18 @@ class _SeriesManagerDialog(QDialog):
         btn_next_ep.setStyleSheet("background: #0f766e; color: #ffffff; font-weight: bold;")
         btn_next_ep.clicked.connect(self._make_next_ep)
 
-        btn_omnibus = QPushButton("📕 전체 회차 단행본 PDF")
+        btn_ep_pdfs = QPushButton("📄 화별 PDF 일괄 저장")
+        btn_ep_pdfs.setStyleSheet("background: #0369a1; color: #ffffff; font-weight: bold;")
+        btn_ep_pdfs.setToolTip("각 회차를 '제001화.pdf, 제002화.pdf...' 형태로 화 단위 PDF 파일로 일괄 내보냅니다.")
+        btn_ep_pdfs.clicked.connect(self._export_episodes_pdfs)
+
+        btn_omnibus = QPushButton("📕 전체 단행본 PDF")
         btn_omnibus.setStyleSheet("background: #7c3aed; color: #ffffff; font-weight: bold;")
         btn_omnibus.clicked.connect(self._export_omnibus)
 
         ep_btns.addWidget(btn_open_ep)
         ep_btns.addWidget(btn_next_ep, 1)
+        ep_btns.addWidget(btn_ep_pdfs)
         ep_btns.addWidget(btn_omnibus)
         rv.addLayout(ep_btns)
         splitter.addWidget(right)
@@ -530,15 +538,51 @@ class _SeriesManagerDialog(QDialog):
         )
         self.accept()
 
+    def _export_episodes_pdfs(self) -> None:
+        sdir = self._selected_series_dir()
+        if sdir is None or not self._episodes:
+            return
+        bible = self._series_items[self.series_list.currentRow()][0]
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            f"'{bible.series_title}' 화별 PDF 일괄 저장 폴더 선택",
+            str(EXPORTS_DIR),
+        )
+        if not folder:
+            return
+        ep_paths = [e["path"] for e in self._episodes]
+        try:
+            saved = export_series_episodes_pdfs(
+                ep_paths,
+                folder,
+                series_title=bible.series_title,
+                manga_80s_layout=(bible.aspect_preset == "manga_print_80s"),
+                stage_override=self._current_project.output_stage,
+                color_mode=bible.output_color_mode,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "화별 PDF 저장 오류", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "화별 PDF 일괄 저장 완료",
+            f"총 {len(saved)}개 회차의 PDF를 화 단위로 저장했습니다!\n\n"
+            f"• 저장 폴더: {folder}\n"
+            f"• 파일 예시: {saved[0].name} ~ {saved[-1].name}",
+        )
+        os.startfile(str(folder))
+
     def _export_omnibus(self) -> None:
         sdir = self._selected_series_dir()
         if sdir is None or not self._episodes:
             return
         bible = self._series_items[self.series_list.currentRow()][0]
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
             self,
             "단행본 합본 PDF 저장",
-            f"{bible.series_title}_합본.pdf",
+            str(EXPORTS_DIR / f"{bible.series_title}_합본.pdf"),
             "PDF 문서 (*.pdf)",
         )
         if not path:
@@ -618,6 +662,8 @@ class WebtoonStudioWindow(QMainWindow):
         self._setup_ui()
         self._setup_menu_bar()
         self._apply_style()
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        self.btn_open_export.setEnabled(True)
         # 앱 실행 시 항상 깨끗한 빈 상태로 시작 (이전 작업은 메뉴 [최근 연 파일/폴더] 또는 [열기]/[시리즈]로 불러오기)
         self._reset_workspace_clean(status_msg="새 작업 준비됨 — 원고를 열거나 [파일 → 최근 연 파일/폴더]·[📚 시리즈/회차]로 이전 작업을 불러오세요.")
 
@@ -963,7 +1009,7 @@ class WebtoonStudioWindow(QMainWindow):
             "• [콘셉트 창작]: 예) '조선시대 서당에서 시를 쓰던 소녀가 현대의 국어 교실로 타임슬립하는 감동 성장 웹툰'\n"
             "• [사진→웹툰화]: 위에서 사진/그림을 선택하고 아래에 넣고 싶은 대사나 장면 설명(선택)을 적어주세요."
         )
-        self.source_text_edit.setMinimumHeight(170)
+        self.source_text_edit.setMinimumHeight(95)
         in_v.addWidget(self.source_text_edit, 1)
 
         ctrl_row = QHBoxLayout()
@@ -2016,6 +2062,32 @@ class WebtoonStudioWindow(QMainWindow):
         idx = self.input_mode_group.checkedId()
         return ("novel", "concept", "image")[idx if idx in (0, 1, 2) else 0]
 
+    def _preserve_existing_project_context(self, new_proj: WebtoonProject) -> WebtoonProject:
+        """이미 열려 있는 프로젝트/시리즈 회차를 재기획할 때 기존 경로·타임라인·시리즈 연결·캐릭터 시트를 보존합니다."""
+        old = self._project
+        if old.series_dir:
+            new_proj.series_dir = old.series_dir
+            new_proj.episode_number = old.episode_number
+            if old.title:
+                new_proj.title = old.title
+        if old.timeline:
+            new_proj.timeline = list(old.timeline)
+        new_proj.section_count = old.section_count
+        new_proj.output_color_mode = old.output_color_mode
+        new_proj.output_stage = old.output_stage
+        new_proj.ip_adapter_enabled = old.ip_adapter_enabled
+        new_proj.ip_adapter_scale = old.ip_adapter_scale
+        # 이미 그려둔 캐릭터/배경 시트 이미지 경로가 있으면 이름 매칭으로 그대로 유지
+        old_char_imgs = {c.name: c.image_path for c in old.characters if c.image_path and Path(c.image_path).exists()}
+        for c in new_proj.characters:
+            if not c.image_path and c.name in old_char_imgs:
+                c.image_path = old_char_imgs[c.name]
+        old_bg_imgs = {b.name: b.image_path for b in old.backgrounds if b.image_path and Path(b.image_path).exists()}
+        for b in new_proj.backgrounds:
+            if not b.image_path and b.name in old_bg_imgs:
+                b.image_path = old_bg_imgs[b.name]
+        return new_proj
+
     def _run_story_planning(self) -> None:
         mode = self._current_input_mode()
         src_text = self.source_text_edit.toPlainText().strip()
@@ -2085,11 +2157,14 @@ class WebtoonStudioWindow(QMainWindow):
             return proj
 
         def done(proj: WebtoonProject) -> None:
-            self._project = proj
-            self._project_path = None
+            self._project = self._preserve_existing_project_context(proj)
+            # 기존 열려 있던 회차/프로젝트 파일 경로가 있으면 그대로 유지해 타임라인과 작업 내용이 한 파일에 누적 저장되도록 함
             self._refresh_all_views()
-            self._auto_save_progress("story", f"스토리 & {len(proj.panels)}컷 콘티 기획 완료")
-            self._set_busy(False, f"기획 완료 및 자동 저장됨! 캐릭터 {len(proj.characters)}명, 총 {len(proj.panels)}컷")
+            self._auto_save_progress("story", f"스토리 & {len(self._project.panels)}컷 콘티 기획 완료")
+            self._set_busy(
+                False,
+                f"기획 완료 및 자동 저장됨! 캐릭터 {len(self._project.characters)}명, 총 {len(self._project.panels)}컷",
+            )
             self.tabs.setCurrentIndex(1)
 
         self._run_worker(task, done)
@@ -2105,6 +2180,21 @@ class WebtoonStudioWindow(QMainWindow):
             QMessageBox.warning(self, "내용 필요", "소설 텍스트 또는 콘셉트를 입력해 주세요.")
             return
 
+        reuse_existing_plan = False
+        if mode != "image" and len(self._project.panels) > 0:
+            reply = QMessageBox.question(
+                self,
+                "이미 기획된 컷 사용 여부",
+                f"현재 회차에 이미 기획된 {len(self._project.panels)}컷이 있습니다.\n\n"
+                "• [예]: 기존 컷 기획을 그대로 사용해 바로 3단계 AI 작화(그림 그리기)로 진행 (빠름·추천)\n"
+                f"• [아니오]: {int(self.panel_count_spin.value())}컷으로 새로 AI 기획한 뒤 작화 진행",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                return
+            reuse_existing_plan = reply == QMessageBox.StandardButton.Yes
+
         art_style = str(self.style_combo.currentData())
         aspect = str(self.aspect_combo.currentData())
         era_setting = str(self.era_combo.currentData() or "auto")
@@ -2119,7 +2209,13 @@ class WebtoonStudioWindow(QMainWindow):
         self._set_busy(True, "원클릭 전체 웹툰 공정을 시작합니다...")
 
         def task(status_cb, progress_cb):
-            if mode == "image":
+            if reuse_existing_plan:
+                proj = self._project
+                proj.art_style = art_style
+                proj.aspect_preset = aspect
+                proj.era_setting = era_setting
+                proj.directing_notes = directing
+            elif mode == "image":
                 proj = WebtoonProject(
                     title=Path(src_img).stem,
                     input_mode="image",
@@ -2156,6 +2252,7 @@ class WebtoonStudioWindow(QMainWindow):
                     status_cb=status_cb,
                 )
                 proj.source_image_path = src_img
+                proj = self._preserve_existing_project_context(proj)
 
             target_size = proj.target_size()
             stamp = datetime.now().strftime("%H%M%S")
@@ -2223,7 +2320,7 @@ class WebtoonStudioWindow(QMainWindow):
 
         def done(proj: WebtoonProject) -> None:
             self._project = proj
-            self._project_path = None
+            # 기존 열려 있던 회차/프로젝트 파일 경로(_project_path)를 유지해 타임라인이 사라지지 않도록 함
             self._refresh_all_views()
             self._auto_save_progress("color", f"원클릭 전체 공정 완료 ({len(proj.panels)}컷 4단계 작화)")
             self._set_busy(False, f"원클릭 전체 공정 완료 및 자동 저장됨! ({len(proj.panels)}컷)")
@@ -2848,7 +2945,10 @@ class WebtoonStudioWindow(QMainWindow):
     def _export_section_vertical_scrolls(self) -> None:
         if not self._project.panels:
             return
-        folder = QFileDialog.getExistingDirectory(self, "영역별(기·승·전·결) 세로 웹툰 PNG 저장 폴더 선택")
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        folder = QFileDialog.getExistingDirectory(
+            self, "영역별(기·승·전·결) 세로 웹툰 PNG 저장 폴더 선택", str(EXPORTS_DIR)
+        )
         if not folder:
             return
         secs = self._project.get_sections()
@@ -2874,8 +2974,12 @@ class WebtoonStudioWindow(QMainWindow):
     def _export_vertical_scroll(self) -> None:
         if not self._project.panels:
             return
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
-            self, "세로 스크롤 웹툰 합본 저장", f"{self._project.title}_웹툰합본.png", "PNG 이미지 (*.png)"
+            self,
+            "세로 스크롤 웹툰 합본 저장",
+            str(EXPORTS_DIR / f"{self._project.title}_웹툰합본.png"),
+            "PNG 이미지 (*.png)",
         )
         if not path:
             return
@@ -2896,7 +3000,10 @@ class WebtoonStudioWindow(QMainWindow):
     def _export_youtube_slides(self) -> None:
         if not self._project.panels:
             return
-        folder = QFileDialog.getExistingDirectory(self, "16:9 유튜브 슬라이드 저장 폴더 선택")
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        folder = QFileDialog.getExistingDirectory(
+            self, "16:9 유튜브 슬라이드 저장 폴더 선택", str(EXPORTS_DIR)
+        )
         if not folder:
             return
         saved = export_slides_16_9(
@@ -2914,7 +3021,10 @@ class WebtoonStudioWindow(QMainWindow):
     def _export_individual_pngs(self) -> None:
         if not self._project.panels:
             return
-        folder = QFileDialog.getExistingDirectory(self, "개별 컷 PNG 저장 폴더 선택")
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        folder = QFileDialog.getExistingDirectory(
+            self, "개별 컷 PNG 저장 폴더 선택", str(EXPORTS_DIR)
+        )
         if not folder:
             return
         out_dir = Path(folder)
@@ -2934,8 +3044,12 @@ class WebtoonStudioWindow(QMainWindow):
     def _export_pdf(self) -> None:
         if not self._project.panels:
             return
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
-            self, "PDF 문서로 내보내기", f"{self._project.title}.pdf", "PDF 문서 (*.pdf)"
+            self,
+            "PDF 문서로 내보내기",
+            str(EXPORTS_DIR / f"{self._project.title}.pdf"),
+            "PDF 문서 (*.pdf)",
         )
         if not path:
             return
@@ -2959,7 +3073,11 @@ class WebtoonStudioWindow(QMainWindow):
 
     def _open_last_export(self) -> None:
         if self._last_export_path and self._last_export_path.exists():
-            os.startfile(str(self._last_export_path))
+            target = self._last_export_path if self._last_export_path.is_dir() else self._last_export_path.parent
+            os.startfile(str(target))
+            return
+        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(EXPORTS_DIR))
 
     # ------------------------------------------------------------------
     # 동기화 / 워커 / 드래그 앤 드롭

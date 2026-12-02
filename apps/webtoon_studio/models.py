@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -392,22 +392,55 @@ class WebtoonProject:
 
     @classmethod
     def from_dict(cls, data: dict) -> "WebtoonProject":
-        chars = [CharacterSheet(**c) for c in data.get("characters", []) if isinstance(c, dict)]
-        bgs = [BackgroundSheet(**b) for b in data.get("backgrounds", []) if isinstance(b, dict)]
+        def _clean_kwargs(dc_cls, raw: dict) -> dict:
+            valid = {f.name for f in fields(dc_cls)}
+            return {k: v for k, v in raw.items() if k in valid}
+
+        chars: list[CharacterSheet] = []
+        for c in data.get("characters", []):
+            if not isinstance(c, dict):
+                continue
+            ck = _clean_kwargs(CharacterSheet, c)
+            ck.setdefault("name", str(c.get("name") or "등장인물"))
+            chars.append(CharacterSheet(**ck))
+
+        bgs: list[BackgroundSheet] = []
+        for b in data.get("backgrounds", []):
+            if not isinstance(b, dict):
+                continue
+            bk = _clean_kwargs(BackgroundSheet, b)
+            bk.setdefault("name", str(b.get("name") or "주요 배경"))
+            bgs.append(BackgroundSheet(**bk))
+
         panels: list[PanelItem] = []
         for idx, p in enumerate(data.get("panels", []), start=1):
             if not isinstance(p, dict):
                 continue
-            bubbles = [SpeechBubble(**b) for b in p.get("bubbles", []) if isinstance(b, dict)]
-            sfx_items = [SfxItem(**s) for s in p.get("sfx_items", []) if isinstance(s, dict)]
-            p_copy = dict(p)
+            bubbles = [
+                SpeechBubble(**_clean_kwargs(SpeechBubble, b))
+                for b in p.get("bubbles", [])
+                if isinstance(b, dict)
+            ]
+            sfx_items = [
+                SfxItem(**_clean_kwargs(SfxItem, s))
+                for s in p.get("sfx_items", [])
+                if isinstance(s, dict)
+            ]
+            p_copy = _clean_kwargs(PanelItem, p)
+            if not p_copy.get("title") and p.get("name"):
+                p_copy["title"] = str(p.get("name"))
             p_copy["bubbles"] = bubbles
             p_copy["sfx_items"] = sfx_items
-            p_copy.setdefault("index", idx)
+            p_copy["index"] = int(p_copy.get("index") or idx)
             panels.append(PanelItem(**p_copy))
-        timeline = [
-            TimelineEntry(**t) for t in data.get("timeline", []) if isinstance(t, dict)
-        ]
+
+        timeline: list[TimelineEntry] = []
+        for t in data.get("timeline", []):
+            if not isinstance(t, dict):
+                continue
+            tk = _clean_kwargs(TimelineEntry, t)
+            if {"timestamp", "step_key", "message"}.issubset(tk.keys()):
+                timeline.append(TimelineEntry(**tk))
         return cls(
             title=str(data.get("title") or "새 웹툰 프로젝트"),
             input_mode=str(data.get("input_mode") or "novel"),

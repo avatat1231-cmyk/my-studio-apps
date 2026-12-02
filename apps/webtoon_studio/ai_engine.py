@@ -43,7 +43,11 @@ STYLE_PROMPT_MAP: dict[str, str] = {
     "korean_webtoon": "Korean Naver Webtoon digital illustration style, crisp clean ink lineart, cel shading, vibrant studio lighting, expressive anime-manhwa faces",
     "literature_watercolor": "Warm Korean literary textbook watercolor illustration, gentle ink outlines, soft atmospheric light, emotional storytelling art",
     "action_fantasy": "Dynamic Korean action fantasy manhwa art, bold ink lines, dramatic chiaroscuro lighting, cinematic perspective",
-    "traditional_ink": "Traditional Korean ink wash painting (Sumukhwa) webtoon style, delicate brush strokes, muted hanji paper tones with subtle color wash",
+    "traditional_ink": (
+        "Traditional East Asian ink wash painting (Sumukhwa / Sumi-e) classical webtoon illustration, "
+        "expressive hand-painted calligraphy brush ink outlines, muted earthy watercolor wash on warm textured hanji paper, "
+        "consistent classical storybook art style"
+    ),
     "clean_daily": "Clean modern Korean slice-of-life webtoon style, soft pastel palette, minimalist crisp outlines, friendly character design",
 }
 
@@ -160,7 +164,8 @@ def check_local_rtx_diffusers_status() -> dict:
 HISTORICAL_MODERN_BLOCK_NEG = (
     "modern, contemporary, suit, necktie, dress shirt, t-shirt, jeans, sneakers, glasses, "
     "skyscraper, apartment, office, car, truck, bus, smartphone, phone, computer, monitor, tv, "
-    "neon, electric light, asphalt road, cityscape, modern building, wristwatch"
+    "neon, electric light, asphalt road, cityscape, modern building, wristwatch, "
+    "japanese kimono, obi sash, hakama, samurai, katana, anime school uniform"
 )
 
 ERA_PROFILES: dict[str, dict[str, str]] = {
@@ -268,15 +273,15 @@ _FANTASY_ERA_KWS = (
 
 
 def clean_novel_text(text: str) -> str:
-    """메타데이터 헤더, 학술 각주(1) 어휘 : 풀이), PDF 쪽 번호·러닝헤더를 깔끔히 제거합니다."""
+    """메타데이터 헤더, 학술 각주(1) 어휘 : 풀이), PDF 쪽 번호·러닝헤더를 제거하고 PDF 줄바꿈으로 잘린 문장을 복원합니다."""
     cleaned = strip_novel_metadata_header(text)
     if not cleaned:
         return ""
-    out_lines: list[str] = []
+    raw_kept: list[str] = []
     for raw_line in cleaned.splitlines():
         line = raw_line.strip()
         if not line:
-            out_lines.append("")
+            raw_kept.append("")
             continue
         # 학술본 러닝헤더/쪽번호 제거 (예: "II〈설홍전〉현대어역 31", "K.〈설홍전〉현대어역", "— 12 —")
         if re.match(r"^[IVXKL\d.\s]*[〈<《\[][^〉>》\]]+[〉>》\]].*현대어역(?:\s*\d+)?$", line):
@@ -286,9 +291,31 @@ def clean_novel_text(text: str) -> str:
         # 학술 각주 제거 (예: "1）선영향화先坐香火 : 조상들의...", "2) 척포尺布 : 한 자쯤...", "3) 上苦상고 - 큰 고생")
         if re.match(r"^\d{1,3}\s*[)）]\s*.{1,36}\s*[:\-■•·.]\s*.+$", line):
             continue
-        out_lines.append(line)
-    # 3줄 이상 연속 빈 줄 정리
-    joined = "\n".join(out_lines)
+        raw_kept.append(line)
+
+    # PDF 쪽/줄 경계에서 문장이 중간에 잘린 경우(예: "끊지\n말라.") 자연스럽게 이어 붙이기
+    reflowed: list[str] = []
+    for line in raw_kept:
+        if not line:
+            # 직전 줄이 문장 종결 부호 없이 끝난 상태(쪽 경계 빈 줄)라면 문단을 끊지 않고 이어 붙임
+            if reflowed and reflowed[-1] and not re.search(r'[.!?。…"”’\']\s*$', reflowed[-1]):
+                continue
+            if reflowed and reflowed[-1] != "":
+                reflowed.append("")
+            continue
+        if (
+            reflowed
+            and reflowed[-1]
+            and not re.search(r'[.!?。…"”’\']\s*$', reflowed[-1])
+            and not re.match(r'^[“"‘\'(\[]', line)
+            and not re.match(r"^제\s*\d+\s*[회화장편절]", line)
+        ):
+            # 앞 줄이 문장 중간에서 끊겼으므로 공백으로 자연스럽게 연결
+            reflowed[-1] = f"{reflowed[-1]} {line}"
+        else:
+            reflowed.append(line)
+
+    joined = "\n".join(reflowed)
     joined = re.sub(r"\n{3,}", "\n\n", joined).strip()
     return joined
 
@@ -583,24 +610,21 @@ def _resolve_gemini_text_models(api_key: str, preferred: str = "gemini-3.5-flash
     return seen
 
 
-def plan_story_with_gemini(
-    source_text: str,
+def _call_gemini_plan_chunk(
+    chunk_text: str,
     *,
     input_mode: str,
     art_style: str,
-    aspect_preset: str,
+    era_info: dict[str, str],
     panel_count: int,
     api_key: str,
     directing_notes: str = "",
-    era_setting: str = "auto",
-    model: str = "gemini-3.5-flash",
-) -> WebtoonProject:
-    """Gemini Flash로 소설/콘셉트를 분석해 시대 배경에 맞는 스토리·캐릭터·배경·컷 콘티 JSON을 생성합니다."""
-    if not api_key.strip():
-        raise ValueError("Gemini API 키가 입력되어 있지 않습니다.")
-
-    cleaned_src = clean_novel_text(source_text) if input_mode == "novel" else source_text.strip()
-    era_info = detect_story_era(cleaned_src, override=era_setting)
+    known_characters: str = "",
+    chunk_label: str = "",
+    candidate_models: Sequence[str] = (),
+) -> dict:
+    """단일 구간(최대 15컷)을 Gemini Flash로 빠르게 기획해 JSON dict를 반환합니다."""
+    import time
 
     mode_desc = (
         "소설 원문을 충실하게 웹툰 각색"
@@ -608,20 +632,34 @@ def plan_story_with_gemini(
         else "제시된 콘셉트를 바탕으로 기승전결이 살아있는 창작 웹툰 스토리 구상"
     )
     dir_block = f"\n연출 스타일 가이드: {directing_notes.strip()}" if directing_notes.strip() else ""
+    char_block = f"\n고정 등장인물(외형·이름 유지 필수): {known_characters}" if known_characters else ""
+    part_block = f"\n현재 구간: {chunk_label}" if chunk_label else ""
     prompt = f"""너는 한국 정상급 웹툰 프로듀서이자 콘티 작가다.
-작업 목표: {mode_desc}
+작업 목표: {mode_desc}{part_block}
 시대 배경: {era_info['label_ko']} ({era_info['key']})
-화풍: {art_style} ({STYLE_PROMPT_MAP.get(art_style, '')}){dir_block}
+화풍: {art_style} ({STYLE_PROMPT_MAP.get(art_style, '')}){dir_block}{char_block}
 요청 컷 수: 정확히 {panel_count}컷
 입력 내용:
 \"\"\"
-{cleaned_src}
+{chunk_text}
 \"\"\"
 
-중요 규칙:
-1. 각 컷의 visual_prompt는 반드시 **영어로 구체적인 장면 묘사**를 써라 (주인공 성별 1boy/1girl, 나이, 머리·의상, 정확한 장소/소품, 행동, 표정, 조명).
-2. {era_info['gemini_rule']}
-3. 각 컷의 대사(bubbles)는 원문의 실제 대사/내레이션을 충실히 살려 간결하게 넣어라.
+중요 규칙 (진짜 웹툰 각색·연출 필수 원칙):
+1. **독백 위주의 정적인 정면 초상화 나열을 절대 금지한다!** 매 컷마다 사건(Event)·움직임(Action)·공간 변화가 시각적으로 드러나게 연출하라 ("Show, Don't Tell").
+2. **자연스러운 현대 사극 각색 + 고유명사 통일 + 오타 교정**:
+   - 원문의 딱딱한 고전 번역체(`~하거늘`, `~하시니라`, `~어이 보랴`)를 그대로 복사하지 말고, 현대 웹툰 독자가 술술 읽을 수 있는 자연스러운 사극 대사(`~하니`, `~하오`, `~소서`)로 다듬어라.
+   - 긴 설명 내레이션은 60% 이상 과감히 줄이고, 1~2줄의 짧은 말풍선 대사 위주로 호흡을 살려라.
+   - 원문에 표기가 흔들리는 인명(예: 설회분/설회운)은 하나의 공식 표기로 통일하고, 명백한 오타(`데이고` → `대고`)는 자연스럽게 바로잡아라.
+3. **인물 연령·외형 엄격 일관성 (가장 중요!)**:
+   - 노인/중년 인물(예: 50세 설처사)은 반드시 `elderly 55yo man, grey-streaked beard, weathered aged face, wrinkles`로, 중년 부인은 `middle-aged 45yo woman`으로 명시하라 (절대 10~20대 미소년/미소녀로 그리지 마라).
+   - 갓난아기(출산·백일·강보·젖 먹는 시기)는 반드시 `tiny newborn infant baby wrapped in silk swaddling blanket`으로 묘사하고, **갓난아기에게 절대 어른/어린이 대사("잘못했어요" 등)를 넣지 말고 울음소리("응애...", "으앙...")만 표현하라**. 성장한 뒤(예: 8세 소년)에는 `8yo little boy child`로 명확히 구분하라.
+4. **결정적 사건·병상·판타지 장면의 직접 시각화**:
+   - 임종·병상·통곡 장면은 반드시 `frail sickbed, lying under silk quilt, dim candlelit room, grieving family kneeling in tears beside bed/coffin`으로 묘사하라 (절대 누각 난간에 평온하게 서 있는 장면으로 대체 금지!).
+   - 태몽(학 탄 신선), 봉황과 환생초·눈 덮인 동굴, 염라국 사자·철퇴·지옥 형벌(불길·까막까치·뱀 등) 같은 핵심 판타지/사건은 visual_prompt에 그 대상과 행동을 구체적 영어로 직접 묘사하라.
+5. **다양한 구도와 등장인물 수 태그 구분**:
+   - 각 컷의 visual_prompt는 반드시 영어로 작성하고, 등장인물 수(`1boy, 1girl`, `2boys`, `1girl, solo`, `1boy, solo`, `multiple people`, `no humans, scenic landscape`)와 역동적 카메라 앵글(`wide establishing shot`, `dynamic low angle`, `over-the-shoulder two-shot`, `bird's-eye view`, `dramatic close-up`)을 정확히 지정하라.
+6. {era_info['gemini_rule']} (일본 기모노·오비·사무라이 요소 절대 금지!)
+7. **장면 일치 효과음(SFX)**: 식음 전폐에 `치이익`, 거짓말·유기에 `생긋`처럼 분위기·물리적 소리와 어긋나는 효과음은 절대 넣지 마라. 실제 소리나 감정에 정확히 맞는 효과음만 넣고, 엄숙하거나 조용한 컷은 `sfx_items: []`로 비워라.
 
 아래 JSON 스키마로만 응답해라 (설명 문장이나 마크다운 코드블록 없이 순수 JSON):
 {{
@@ -656,17 +694,25 @@ def plan_story_with_gemini(
         "generationConfig": {
             "responseMimeType": "application/json",
             "temperature": 0.65,
-            "maxOutputTokens": 65536,
+            "maxOutputTokens": 16384,
         },
     }
-    import time
 
     resp = None
     last_err = ""
-    for cand_model in _resolve_gemini_text_models(api_key, preferred=model):
+    models = list(candidate_models) or _resolve_gemini_text_models(api_key)
+    for cand_model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand_model}:generateContent?key={api_key.strip()}"
         for attempt in range(2):
-            resp = requests.post(url, json=payload, timeout=180)
+            try:
+                resp = requests.post(url, json=payload, timeout=90)
+            except requests.exceptions.RequestException as exc:
+                last_err = f"({cand_model} -> 네트워크/타임아웃): {exc}"
+                resp = None
+                if attempt == 0:
+                    time.sleep(2.0)
+                    continue
+                break
             if resp.status_code == 200:
                 break
             last_err = f"({cand_model} -> {resp.status_code}): {resp.text[:300]}"
@@ -685,13 +731,132 @@ def plan_story_with_gemini(
     data = resp.json()
     text_out = data["candidates"][0]["content"]["parts"][0]["text"].strip()
     text_out = re.sub(r"^```(?:json)?\s*|\s*```$", "", text_out, flags=re.MULTILINE).strip()
-    parsed = json.loads(text_out)
-    parsed["input_mode"] = input_mode
-    parsed["source_text"] = cleaned_src
-    parsed["art_style"] = art_style
-    parsed["aspect_preset"] = aspect_preset
-    parsed["era_setting"] = era_info["key"]
-    return WebtoonProject.from_dict(parsed)
+    return json.loads(text_out)
+
+
+def _split_text_for_panel_chunks(text: str, n_chunks: int) -> list[str]:
+    """원고를 문단/문장 경계에 맞춰 n_chunks개 구간으로 균등 분할합니다."""
+    if n_chunks <= 1:
+        return [text]
+    units = [u.strip() for u in re.split(r"\n+|(?<=[.!?。])\s+", text.strip()) if u.strip()]
+    if len(units) < n_chunks:
+        step = max(1, len(text) // n_chunks)
+        return [text[i * step : (i + 1) * step if i + 1 < n_chunks else len(text)] for i in range(n_chunks)]
+    out: list[str] = []
+    for i in range(n_chunks):
+        lo = int(round(i * len(units) / n_chunks))
+        hi = int(round((i + 1) * len(units) / n_chunks))
+        out.append("\n".join(units[lo : max(lo + 1, hi)]))
+    return out
+
+
+def plan_story_with_gemini(
+    source_text: str,
+    *,
+    input_mode: str,
+    art_style: str,
+    aspect_preset: str,
+    panel_count: int,
+    api_key: str,
+    directing_notes: str = "",
+    era_setting: str = "auto",
+    model: str = "gemini-3.5-flash",
+    status_cb: Callable[[str], None] | None = None,
+) -> WebtoonProject:
+    """Gemini Flash로 소설/콘셉트를 분석해 시대 배경에 맞는 스토리·캐릭터·배경·컷 콘티 JSON을 생성합니다.
+    16컷 이상(예: 40~60컷)은 타임아웃 방지를 위해 자동으로 12~15컷 단위로 분할 호출 후 병합합니다.
+    """
+    if not api_key.strip():
+        raise ValueError("Gemini API 키가 입력되어 있지 않습니다.")
+
+    cleaned_src = clean_novel_text(source_text) if input_mode == "novel" else source_text.strip()
+    era_info = detect_story_era(cleaned_src, override=era_setting)
+    target_n = max(1, min(60, int(panel_count)))
+    cand_models = _resolve_gemini_text_models(api_key, preferred=model)
+
+    if target_n <= 15:
+        parsed = _call_gemini_plan_chunk(
+            cleaned_src,
+            input_mode=input_mode,
+            art_style=art_style,
+            era_info=era_info,
+            panel_count=target_n,
+            api_key=api_key,
+            directing_notes=directing_notes,
+            candidate_models=cand_models,
+        )
+        parsed["input_mode"] = input_mode
+        parsed["source_text"] = cleaned_src
+        parsed["art_style"] = art_style
+        parsed["aspect_preset"] = aspect_preset
+        parsed["era_setting"] = era_info["key"]
+        return WebtoonProject.from_dict(parsed)
+
+    # 16~60컷 대용량 기획: 12~14컷 단위 분할 요청으로 180초 타임아웃 원천 차단
+    import math
+
+    n_chunks = math.ceil(target_n / 14)
+    base_cnt, rem = divmod(target_n, n_chunks)
+    counts = [base_cnt + (1 if i < rem else 0) for i in range(n_chunks)]
+    text_parts = _split_text_for_panel_chunks(cleaned_src, n_chunks)
+
+    merged_panels: list[dict] = []
+    merged_chars: list[dict] = []
+    merged_bgs: list[dict] = []
+    title = ""
+    synopsis = ""
+    known_char_str = ""
+
+    for idx, (part_txt, cnt) in enumerate(zip(text_parts, counts), start=1):
+        if status_cb:
+            status_cb(
+                f"Gemini AI 분할 기획 중... ({idx}/{n_chunks}구간 · {cnt}컷 — 타임아웃 방지 고속 모드)"
+            )
+        chunk_parsed = _call_gemini_plan_chunk(
+            part_txt,
+            input_mode=input_mode,
+            art_style=art_style,
+            era_info=era_info,
+            panel_count=cnt,
+            api_key=api_key,
+            directing_notes=directing_notes,
+            known_characters=known_char_str,
+            chunk_label=f"전체 {n_chunks}구간 중 {idx}번째 구간",
+            candidate_models=cand_models,
+        )
+        if idx == 1:
+            title = str(chunk_parsed.get("title") or "")
+            synopsis = str(chunk_parsed.get("synopsis") or "")
+        for c in chunk_parsed.get("characters", []):
+            if isinstance(c, dict) and c.get("name") and not any(x.get("name") == c.get("name") for x in merged_chars):
+                merged_chars.append(c)
+        for b in chunk_parsed.get("backgrounds", []):
+            if isinstance(b, dict) and b.get("name") and not any(x.get("name") == b.get("name") for x in merged_bgs):
+                merged_bgs.append(b)
+        if merged_chars and not known_char_str:
+            known_char_str = ", ".join(
+                f"{c.get('name')}({c.get('gender', '')}: {str(c.get('appearance', ''))[:60]})"
+                for c in merged_chars[:5]
+            )
+        for p in chunk_parsed.get("panels", []):
+            if isinstance(p, dict):
+                p_item = dict(p)
+                p_item["index"] = len(merged_panels) + 1
+                merged_panels.append(p_item)
+
+    merged = {
+        "title": title or "새 웹툰 프로젝트",
+        "synopsis": synopsis or cleaned_src[:260],
+        "characters": merged_chars,
+        "backgrounds": merged_bgs,
+        "panels": merged_panels,
+        "input_mode": input_mode,
+        "source_text": cleaned_src,
+        "art_style": art_style,
+        "aspect_preset": aspect_preset,
+        "era_setting": era_info["key"],
+    }
+    return WebtoonProject.from_dict(merged)
 
 
 def plan_webtoon_project(
@@ -723,6 +888,7 @@ def plan_webtoon_project(
             api_key=api_key,
             directing_notes=directing_notes,
             era_setting=era_info["key"],
+            status_cb=status_cb,
         )
     else:
         if status_cb:
@@ -943,17 +1109,112 @@ _KO_TO_VISUAL_TAGS: list[tuple[str, str]] = [
     ("혼례", "festive traditional East Asian wedding ceremony with crimson silk robes and red lanterns"),
     ("장례", "solemn historical mourning procession in white hemp robes, misty hills"),
     ("관", "solemn traditional wooden coffin in candlelit ancestral hall"),
-    ("탄식", "sorrowful classical figure gazing at moonlit sky with heavy sigh, melancholic mood"),
-    ("위로", "gentle comforting conversation between classical husband and wife in warm candlelit room"),
+    ("탄식", "sorrowful classical figure gazing at moonlit sky with heavy sigh, dramatic backlighting"),
+    ("위로", "2people, 1boy, 1girl, gentle comforting two-shot conversation between classical husband and wife in warm candlelit room"),
+    ("합장", "2boys, elderly Buddhist monk and classical scholar bowing deeply with hands pressed in prayer at temple gate"),
+    ("배례", "2boys, respectful traditional bowing greeting on wooden temple veranda, dynamic side-angle framing"),
+    ("건너", "wide cinematic shot of wooden ferry boat crossing misty ancient river, dynamic water ripples"),
+    ("올라가", "dynamic low-angle shot of traveler climbing steep winding stone mountain path toward misty temple"),
+    ("걸음을 재촉", "dynamic action shot of traveler striding hurriedly along forest mountain road, billowing robes"),
+    ("여장", "packing travel bundle and silk ceremonial gifts by candlelit wooden table before long journey"),
+    ("이별", "emotional farewell scene at wooden gate, two figures parting ways in morning mist"),
+    ("싸우", "dynamic high-energy historical combat action scene, sweeping motion lines, dramatic clash"),
+    ("전투", "intense historical battle clash, dynamic diagonal composition, dust and flying banners"),
+    ("달리", "dynamic motion shot running swiftly along ancient road, flowing robes, dramatic perspective"),
+    ("무릎", "dramatic kneeling pose on wooden floor, intense emotional lighting"),
+    # 연령·병상·판타지 핵심 사건 (갓난아기·노인·임종·봉황·동굴·염라국·지옥)
+    ("강보", "tiny newborn infant baby wrapped warmly in silk swaddling blanket, delicate infant face"),
+    ("갓난", "tiny newborn infant baby wrapped in swaddling cloth"),
+    ("아기", "tiny crying baby infant wrapped in traditional silk swaddling blanket"),
+    ("백일", "traditional 100-day baby celebration table with tiny infant baby held gently in mother's arms"),
+    ("젖", "tiny crying infant baby wrapped in swaddling cloth reaching out weakly in cold snow"),
+    ("오십", "elderly 55-year-old classical scholar man with grey-streaked beard and weathered gentle face"),
+    ("백발", "elderly aged figure with white-grey hair and weathered wrinkled face"),
+    ("임종", "frail dying person lying weak on traditional wooden sickbed under silk quilt, dim solemn candlelit bedroom, weeping family kneeling beside bed"),
+    ("병상", "sick person lying frail on traditional wooden bed with quilt, dim warm candlelit interior, worried family beside bed"),
+    ("별세", "solemn tragic deathbed scene in dim candlelit chamber, grieving family weeping bitterly beside wooden bed"),
+    ("통곡", "grieving elderly man kneeling and weeping bitterly in anguish beside wooden coffin, dramatic dark lighting"),
+    ("봉황", "majestic giant luminous golden-crimson phoenix bird with radiant glowing feathers descending dramatically"),
+    ("환생초", "giant radiant phoenix bird holding a glowing mystical medicinal herb in its beak inside a snowy mountain cave"),
+    ("동굴", "dark rocky mountain cave entrance surrounded by heavy falling winter snow and icicles"),
+    ("동지섣달", "harsh freezing winter blizzard, heavy snowfall over desolate rocky mountain wilderness"),
+    ("염라", "terrifying dark East Asian underworld hell court, imposing King Yama on dark throne, roaring crimson hellfire and ominous mist"),
+    ("지옥", "haunting dark East Asian underworld hell landscape, crimson flames, jagged rocks, swirling black crows and serpents"),
+    ("철퇴", "fierce armored underworld grim reaper demon swinging a heavy spiked iron mace, dramatic violent motion and sparks"),
+    ("유혈", "dramatic dark tragic injury scene in gloomy underworld, intense shadow lighting"),
+    ("까막까치", "ominous flock of dark black crows swirling in stormy underworld sky"),
+    ("뱀", "sinister writhing serpents in dark shadowy underworld pit"),
     # 표정·감정
-    ("놀라", "shocked wide eyes, pale tense expression"),
-    ("분노", "clenched jaw, fierce angry eyes"),
-    ("각성", "sharp glowing determined eyes, intense resolve"),
+    ("놀라", "dramatic close-up, shocked wide eyes, pale tense expression"),
+    ("분노", "dramatic low angle, clenched jaw, fierce angry eyes"),
+    ("각성", "sharp glowing determined eyes, intense resolve, dramatic rim lighting"),
     ("헛웃음", "bitter wry smirk, exhausted eyes"),
-    ("숨이 턱", "anxious breathless expression, gripping tightly"),
+    ("숨이 턱", "anxious breathless expression, tense framing"),
     ("웃", "warm gentle smile, soft lighting"),
-    ("눈물", "emotional tearful eyes, touching atmosphere"),
+    ("눈물", "emotional tearful eyes, touching atmosphere, glistening teardrops"),
 ]
+
+
+def _analyze_scene_cast(
+    raw_prompt: str,
+    era_info: dict[str, str],
+    fallback_gender: str = "",
+) -> tuple[str, str, bool]:
+    """각 컷의 실제 등장인물 구성(단독/투샷/군중/풍경)을 판별해 (cast_pos, cast_neg, use_protagonist_face)를 반환합니다."""
+    txt = raw_prompt or ""
+    low = txt.lower()
+    era_neg = era_info.get("negative_block_tags", "")
+
+    # 1) 이미 영어 프롬프트에 인물 수/풍경 태그가 명시된 경우 그대로 존중!
+    if any(k in low for k in ("no humans", "scenery only", "empty landscape")):
+        return "", era_neg, False
+    if any(k in low for k in ("1boy, 1girl", "1girl, 1boy", "couple", "husband and wife", "man and woman")):
+        return "", era_neg, False
+    if any(k in low for k in ("2boys", "2girls", "2people", "multiple people", "crowd", "soldiers", "group of")):
+        return "", era_neg, False
+    if "1girl" in low and "1boy" not in low:
+        neg = ", ".join(x for x in ("1boy, male, man, beard, mustache", era_neg) if x)
+        return "", neg, False
+    if "1boy" in low and "1girl" not in low:
+        neg = ", ".join(x for x in ("1girl, female, woman, girl, dress, skirt", era_neg) if x)
+        return "", neg, (fallback_gender == "male")
+
+    # 2) 한국어 장면 텍스트에서 다인물/풍경/사건 구성을 자동 판별
+    has_female = any(k in txt for k in ("부인", "소저", "선녀", "아씨", "마님", "그녀", "소녀", "여자", "어머니"))
+    has_monk = any(k in txt for k in ("노승", "스님", "승려"))
+    has_male = any(k in txt for k in ("처사", "상공", "설회분", "공자", "장군", "황제", "남자", "그가", "대리", "과장", "아버지"))
+    has_crowd = any(k in txt for k in ("군사", "전장", "조정", "백성", "혼례", "장례", "여러 사람", "관원"))
+    has_interaction = any(k in txt for k in ("위로", "답하기를", "말하기를", "합장", "배례", "맞아", "함께", "좌정", "이별", "전하였다", "주고받", "대화"))
+    has_scenery = any(k in txt for k in ("봉우리", "산문", "금불암", "쌍용사", "한수", "구리산", "화룡산", "덕유산", "풍경", "전경", "강을 건너"))
+
+    if has_crowd:
+        return "multiple people, dynamic cinematic group scene, dramatic storytelling action", era_neg, False
+    if has_female and (has_male or has_interaction):
+        return (
+            f"2people, 1boy, 1girl, dynamic two-shot interaction, {era_info['neutral_char_tags']}, expressive poses and storytelling",
+            era_neg,
+            False,
+        )
+    if has_monk and (has_male or has_interaction):
+        return (
+            "2boys, dynamic two-shot interaction between classical East Asian scholar and elderly Buddhist monk in kasaya robe, expressive gestures",
+            era_neg,
+            False,
+        )
+    if has_female and not has_male:
+        neg = ", ".join(x for x in ("1boy, male, man, beard, mustache", era_neg) if x)
+        return era_info["female_char_tags"], neg, (fallback_gender == "female")
+    if has_scenery and not has_interaction and not has_female and not has_monk:
+        return "wide breathtaking establishing shot, sweeping scenic depth, cinematic atmospheric storytelling", era_neg, False
+
+    # 3) 단독 인물 컷 (정면 증명사진 방지를 위해 dynamic pose/storytelling 추가)
+    if fallback_gender == "male":
+        neg = ", ".join(x for x in ("1girl, female, woman, girl, dress, skirt, makeup, cleavage", era_neg) if x)
+        return f"{era_info['male_char_tags']}, dynamic storytelling pose, expressive action", neg, True
+    if fallback_gender == "female":
+        neg = ", ".join(x for x in ("1boy, male, man, beard, mustache", era_neg) if x)
+        return f"{era_info['female_char_tags']}, dynamic storytelling pose, expressive action", neg, True
+    return "", era_neg, False
 
 
 def _extract_gender_and_negative(
@@ -994,7 +1255,7 @@ def build_local_webtoon_prompt(
     era_setting: str = "auto",
     context_text: str = "",
 ) -> tuple[str, str]:
-    """한국어/영어 장면 묘사를 시대 배경을 완벽히 반영한 (prompt, extra_negative)로 변환합니다."""
+    """한국어/영어 장면 묘사를 시대 배경·다인물 구도·역동적 연출이 살아있는 (prompt, extra_negative)로 변환합니다."""
     era_info = detect_story_era(f"{context_text}\n{raw_prompt}", override=era_setting)
     is_historical = era_info["key"] in ("historical_ming", "historical_joseon")
 
@@ -1005,27 +1266,48 @@ def build_local_webtoon_prompt(
         and (sum(1 for c in cleaned_raw if c.isascii() and c.isalpha()) / max(1, len(cleaned_raw))) > 0.55
     )
 
-    gender_pos, gender_neg = _extract_gender_and_negative(character_desc, character_gender, era_info=era_info)
+    # fallback 성별 결정
+    fb_gender = character_gender.strip().lower()
+    if not fb_gender and character_desc:
+        _gp, _gn = _extract_gender_and_negative(character_desc, "", era_info=era_info)
+        if "1boy" in _gp:
+            fb_gender = "male"
+        elif "1girl" in _gp:
+            fb_gender = "female"
+
+    cast_pos, cast_neg, _use_face = _analyze_scene_cast(cleaned_raw, era_info, fallback_gender=fb_gender)
 
     cam_map = {
-        "와이드": "wide establishing shot, detailed environment",
-        "클로즈업": "dramatic close-up shot, expressive face",
-        "로우": "dramatic low angle shot, cinematic perspective",
-        "오버": "over-the-shoulder cinematic shot",
+        "와이드": "wide establishing shot, sweeping dynamic perspective, detailed environment",
+        "클로즈업": "dramatic emotional close-up shot, cinematic depth of field",
+        "로우": "dramatic dynamic low angle shot, sweeping cinematic perspective",
+        "오버": "over-the-shoulder two-shot cinematic framing, dynamic depth",
     }
-    cam_tag = "medium shot, clean webtoon framing"
+    cam_tag = "dynamic medium action shot, cinematic webtoon framing"
     for k, v in cam_map.items():
         if k in camera_angle:
             cam_tag = v
             break
 
     style_tag = STYLE_PROMPT_MAP.get(art_style, STYLE_PROMPT_MAP["korean_webtoon"])
+    extra_style_neg: list[str] = []
+    if art_style == "traditional_ink":
+        extra_style_neg.append("glossy modern anime, neon colors, vibrant pop cel shading, 3d render")
     if is_historical:
-        # 고전 사극일 때 현대 키워드("modern")가 들어간 clean_daily 등을 고전 풍으로 자동 보정
         style_tag = style_tag.replace("modern ", "classical ").replace("Modern ", "Classical ")
         style_tag = f"{style_tag}, {era_info['style_tags']}"
     elif art_style == "action_fantasy" and era_info["key"] == "modern":
         style_tag = "Modern Korean urban thriller webtoon art style, crisp clean ink lineart, cinematic dramatic lighting, realistic contemporary Seoul setting"
+
+    # 연령 고증 강화: 노인/아기 장면에서 Animagine XL이 10~20대 미남·미녀로 그리는 편향 차단
+    raw_low = cleaned_raw.lower()
+    if any(k in raw_low for k in ("newborn", "infant", "swaddl", "baby")) or any(k in cleaned_raw for k in ("강보", "갓난", "백일", "젖 달라고")):
+        if not any(k in raw_low for k in ("mother", "father", "2people", "1boy, 1girl")):
+            extra_style_neg.append("adult man, handsome youth, teenager, tall adult, beard")
+    if any(k in raw_low for k in ("elderly", "55yo", "50yo", "grey beard", "aged man", "old man")) or any(k in cleaned_raw for k in ("백발", "오십", "노승", "노인")):
+        extra_style_neg.append("teenager, young boy, bishounen, anime youth, smooth teenage face")
+
+    merged_neg = ", ".join(x for x in ([cast_neg] + extra_style_neg) if x)
 
     stage_prefix = {
         "conti": "rough blue pencil storyboard sketch, monochrome, ",
@@ -1035,10 +1317,10 @@ def build_local_webtoon_prompt(
     }.get(stage, "masterpiece, best quality, ")
 
     if is_rich_english:
-        parts = [stage_prefix + style_tag, gender_pos, cleaned_raw]
-        return ", ".join(p for p in parts if p), gender_neg
+        parts = [stage_prefix + style_tag, cast_pos, cleaned_raw]
+        return ", ".join(p for p in parts if p), merged_neg
 
-    # 오프라인 한국어 문장 → 정밀 장면 태그 추출
+    # 오프라인 한국어 문장 → 정밀 장면/사건/행동 태그 추출
     matched_tags: list[str] = []
     for ko_kw, en_tag in _KO_TO_VISUAL_TAGS:
         if is_historical and any(mk in en_tag.lower() for mk in ("seoul", "smartphone", "office", "apartment", "television", "car", "necktie", "suit", "skyscraper")):
@@ -1051,10 +1333,10 @@ def build_local_webtoon_prompt(
     )
     scene_tags = ", ".join(matched_tags[:5]) if matched_tags else era_info["default_bg_tags"]
     parts = [stage_prefix + style_tag, cam_tag]
-    if not is_object_only and gender_pos:
-        parts.append(gender_pos)
+    if not is_object_only and cast_pos:
+        parts.append(cast_pos)
     parts.append(scene_tags)
-    return ", ".join(p for p in parts if p), gender_neg
+    return ", ".join(p for p in parts if p), merged_neg
 
 
 def resolve_effective_engine(engine_mode: str, api_key: str) -> str:
@@ -1110,11 +1392,13 @@ def generate_panels_batch_local_rtx(
         "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, "
         "worst quality, low quality, jpeg artifacts, signature, watermark, blurry, speech bubble"
     )
+    era_info_batch = detect_story_era(context_text, override=era_setting)
     for idx, p in enumerate(panels):
         out_p = output_dir / f"p{p.index:02d}_{gen_stage}_{stamp}.png"
         gen_paths.append(out_p)
+        scene_src = p.visual_prompt or p.scene_desc
         prompt, extra_neg = build_local_webtoon_prompt(
-            p.visual_prompt or p.scene_desc,
+            scene_src,
             art_style=art_style,
             camera_angle=p.camera_angle,
             character_desc=character_desc,
@@ -1122,6 +1406,12 @@ def generate_panels_batch_local_rtx(
             stage=gen_stage,
             era_setting=era_setting,
             context_text=context_text,
+        )
+        # 주인공 단독 컷일 때만 IP-Adapter 얼굴 고정을 적용 (부인·노승·투샷·풍경 컷에 주인공 얼굴 덮어쓰기 방지!)
+        _cp, _cn, use_face = _analyze_scene_cast(
+            scene_src,
+            era_info_batch,
+            fallback_gender=character_gender.strip().lower(),
         )
         full_neg = f"{base_neg}, {extra_neg}" if extra_neg else base_neg
         jobs.append(
@@ -1133,7 +1423,7 @@ def generate_panels_batch_local_rtx(
                 "height": h,
                 "init_image": str(source_image) if (source_image and Path(source_image).exists()) else "",
                 "strength": 0.65,
-                "ip_adapter_image": valid_face_ref,
+                "ip_adapter_image": valid_face_ref if use_face else "",
                 "ip_adapter_scale": ip_adapter_scale,
                 "seed": 1000 + p.index * 37,
             }

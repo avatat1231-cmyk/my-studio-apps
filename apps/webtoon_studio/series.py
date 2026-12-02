@@ -307,6 +307,48 @@ def export_series_omnibus_pdf(
     )
 
 
+def export_series_episodes_pdfs(
+    episode_paths: Sequence[Path | str],
+    output_dir: Path | str,
+    *,
+    series_title: str = "",
+    manga_80s_layout: bool | None = None,
+    stage_override: str = "auto",
+    color_mode: str = "color",
+) -> list[Path]:
+    """시리즈의 각 회차(.wtproj.json)를 화 단위로 분리해 개별 PDF 파일(제001화.pdf, 제002화.pdf, ...)로 일괄 저장합니다."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved_pdfs: list[Path] = []
+    prefix = _slugify(series_title) if series_title.strip() else ""
+
+    for ep_p in episode_paths:
+        p = Path(ep_p)
+        if not p.exists():
+            continue
+        proj = WebtoonProject.load(p)
+        if not proj.panels:
+            continue
+        ep_no = max(1, int(proj.episode_number or 1))
+        name_base = f"{prefix}_제{ep_no:03d}화" if prefix else _slugify(proj.title or f"제{ep_no:03d}화")
+        pdf_path = out_dir / f"{name_base}.pdf"
+        use_80s = (proj.aspect_preset == "manga_print_80s") if manga_80s_layout is None else manga_80s_layout
+        saved = export_webtoon_pdf(
+            proj.panels,
+            pdf_path,
+            target_size=proj.target_size(),
+            manga_80s_layout=use_80s,
+            title=proj.title or f"{series_title} 제{ep_no:03d}화".strip(),
+            stage_override=stage_override,
+            color_mode=color_mode or proj.output_color_mode,
+        )
+        saved_pdfs.append(saved)
+
+    if not saved_pdfs:
+        raise ValueError("내보낼 컷이 있는 회차가 없습니다.")
+    return saved_pdfs
+
+
 _CHAPTER_HEAD_RE = re.compile(
     r"^\s*(?:제\s*\d+\s*[회화장편절부]|Chapter\s+\d+|CHAPTER\s+\d+|제\s*[일이삼사오육칠팔구십]+\s*[회화장편])(?:\s*[:.\-·]?\s*.*)?$",
     re.MULTILINE,
@@ -314,15 +356,23 @@ _CHAPTER_HEAD_RE = re.compile(
 
 
 def _split_chunk_by_length(text: str, chars_per_episode: int, min_episode_chars: int) -> list[str]:
-    """문단/문장 경계를 지키며 긴 원고를 chars_per_episode 내외의 회차들로 자연스럽게 분할합니다."""
+    """문장·대화("...") 완결 경계를 엄격히 지키며 긴 원고를 chars_per_episode 내외의 회차들로 분할합니다."""
     paragraphs = [p.strip() for p in re.split(r"\n{2,}", text.strip()) if p.strip()]
-    if len(paragraphs) <= 1:
-        # 줄바꿈이 단일 개행 위주인 PDF 추출 텍스트는 문장 단위로 세분화
-        paragraphs = [
+    if len(paragraphs) <= 2:
+        # 문단 구분이 적은 원고는 따옴표 대사를 보존하며 완결된 문장(.!?。”") 단위로만 분리
+        raw_sents = [
             s.strip()
-            for s in re.split(r"(?<=[.!?。])\s+|\n+", text.strip())
+            for s in re.split(r'(?<=[.!?。]["”’]?)\s+', text.strip())
             if s.strip()
         ]
+        # 열린 따옴표(“)가 닫히기 전에 쪼개진 문장은 하나로 합쳐 대사 중간 절단 방지
+        merged_sents: list[str] = []
+        for s in raw_sents:
+            if merged_sents and (merged_sents[-1].count("“") > merged_sents[-1].count("”") or merged_sents[-1].count('"') % 2 == 1):
+                merged_sents[-1] = merged_sents[-1] + " " + s
+            else:
+                merged_sents.append(s)
+        paragraphs = merged_sents
     if not paragraphs:
         return [text.strip()] if text.strip() else []
 
