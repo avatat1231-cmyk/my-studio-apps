@@ -123,9 +123,15 @@ def record_recent_file(
 
 
 def remove_recent_file(file_path: Path | str, settings_path: Path | None = None) -> list[str]:
-    norm = os.path.normcase(str(Path(file_path)))
+    norm_raw = os.path.normcase(str(Path(file_path)))
+    norm_res = os.path.normcase(str(Path(file_path).resolve()))
     existing = load_recent_files(settings_path)
-    updated = [p for p in existing if os.path.normcase(p) != norm]
+    updated = [
+        p
+        for p in existing
+        if os.path.normcase(p) not in (norm_raw, norm_res)
+        and os.path.normcase(str(Path(p).resolve())) != norm_res
+    ]
     _save_recent_files(updated, settings_path)
     return updated
 
