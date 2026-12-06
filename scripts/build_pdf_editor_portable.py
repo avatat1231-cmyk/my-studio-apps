@@ -181,31 +181,22 @@ def _write_helper_files_and_zip(app_out_dir: Path, zip_path: Path) -> Path:
     return zip_path
 
 
-def build_portable(root: Path | None = None, *, rezip_only: bool = False) -> Path:
-    base = (root or project_root()).resolve()
-    dist_dir = base / "dist"
-    build_dir = base / "build" / "pdf_editor_portable"
-    app_out_dir = dist_dir / APP_NAME
-    zip_path = dist_dir / ZIP_NAME
-
-    if rezip_only:
-        return _write_helper_files_and_zip(app_out_dir, zip_path)
-
-    icon_path = ensure_icon(base / "apps" / "pdf_editor" / "pdf_editor.ico")
-    entry_script = base / "apps" / "pdf_editor" / "__main__.py"
-
-    if app_out_dir.exists():
-        shutil.rmtree(app_out_dir)
-    if build_dir.exists():
-        shutil.rmtree(build_dir)
-
+def _build_pyinstaller_cmd(
+    base: Path,
+    *,
+    onefile: bool,
+    dist_dir: Path,
+    build_dir: Path,
+    icon_path: Path,
+    entry_script: Path,
+) -> list[str]:
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onedir",
+        "--onefile" if onefile else "--onedir",
         "--windowed",
         "--name",
         APP_NAME,
@@ -239,6 +230,71 @@ def build_portable(root: Path | None = None, *, rezip_only: bool = False) -> Pat
     for mod in EXCLUDED_MODULES:
         cmd.extend(["--exclude-module", mod])
     cmd.append(str(entry_script))
+    return cmd
+
+
+def build_onefile(root: Path | None = None) -> Path:
+    """단일 실행 파일(dist/onefile/PDF_Studio.exe)을 빌드합니다."""
+    base = (root or project_root()).resolve()
+    out_dir = base / "dist" / "onefile"
+    build_dir = base / "build" / "pdf_editor_onefile"
+    exe_path = out_dir / f"{APP_NAME}.exe"
+
+    icon_path = ensure_icon(base / "apps" / "pdf_editor" / "pdf_editor.ico")
+    entry_script = base / "apps" / "pdf_editor" / "__main__.py"
+
+    if exe_path.exists():
+        exe_path.unlink()
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = _build_pyinstaller_cmd(
+        base,
+        onefile=True,
+        dist_dir=out_dir,
+        build_dir=build_dir,
+        icon_path=icon_path,
+        entry_script=entry_script,
+    )
+    print("PyInstaller 단일 실행 파일(--onefile) 빌드 시작...")
+    subprocess.run(cmd, cwd=str(base), check=True)
+
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    if not exe_path.exists():
+        raise RuntimeError(f"EXE 생성 실패: {exe_path}")
+    size_mb = exe_path.stat().st_size / (1024 * 1024)
+    print(f"단일 실행 파일 생성 완료: {exe_path} ({size_mb:.1f} MB)")
+    return exe_path
+
+
+def build_portable(root: Path | None = None, *, rezip_only: bool = False) -> Path:
+    base = (root or project_root()).resolve()
+    dist_dir = base / "dist"
+    build_dir = base / "build" / "pdf_editor_portable"
+    app_out_dir = dist_dir / APP_NAME
+    zip_path = dist_dir / ZIP_NAME
+
+    if rezip_only:
+        return _write_helper_files_and_zip(app_out_dir, zip_path)
+
+    icon_path = ensure_icon(base / "apps" / "pdf_editor" / "pdf_editor.ico")
+    entry_script = base / "apps" / "pdf_editor" / "__main__.py"
+
+    if app_out_dir.exists():
+        shutil.rmtree(app_out_dir)
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+
+    cmd = _build_pyinstaller_cmd(
+        base,
+        onefile=False,
+        dist_dir=dist_dir,
+        build_dir=build_dir,
+        icon_path=icon_path,
+        entry_script=entry_script,
+    )
 
     print("PyInstaller 빌드 시작...")
     subprocess.run(cmd, cwd=str(base), check=True)
@@ -252,14 +308,22 @@ def build_portable(root: Path | None = None, *, rezip_only: bool = False) -> Pat
 
 def main(argv: list[str] | None = None) -> int:
     ensure_utf8_console()
-    parser = argparse.ArgumentParser(description="PDF Studio 포터블 배포판(.zip)을 빌드합니다.")
+    parser = argparse.ArgumentParser(description="PDF Studio 포터블/단일 EXE 배포판을 빌드합니다.")
     parser.add_argument(
         "--rezip-only",
         action="store_true",
         help="기존 dist/PDF_Studio 폴더에 도우미 파일만 갱신하고 ZIP을 다시 생성합니다.",
     )
+    parser.add_argument(
+        "--onefile",
+        action="store_true",
+        help="단일 실행 파일(dist/onefile/PDF_Studio.exe)로 빌드합니다.",
+    )
     args = parser.parse_args(argv)
-    build_portable(rezip_only=args.rezip_only)
+    if args.onefile:
+        build_onefile()
+    else:
+        build_portable(rezip_only=args.rezip_only)
     return 0
 
 
