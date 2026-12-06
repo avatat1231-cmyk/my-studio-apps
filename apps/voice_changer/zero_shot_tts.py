@@ -15,21 +15,41 @@ from apps.voice_changer.media import extract_audio_to_wav
 _F5_CACHE: dict[str, object] = {}
 
 
+def _pick_safe_f5_device() -> str:
+    """RTX 5060 Ti(sm_120)와 cu124 PyTorch 충돌을 피하기 위해 호환되는 장치를 자동 선택합니다."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return "cpu"
+    try:
+        major, _minor = torch.cuda.get_device_capability(0)
+        arch_list = getattr(torch.cuda, "get_arch_list", lambda: [])()
+        if major >= 12 and not any("120" in str(a) for a in arch_list):
+            return "cpu"
+        # 실제 작은 연산으로 커널 실행 가능 여부 확인
+        _ = (torch.ones(4, device="cuda") + 1).sum().item()
+        return "cuda"
+    except Exception:
+        return "cpu"
+
+
 def _load_f5_model(
     *,
     ckpt_file: str = "",
     vocab_file: str = "",
     status_cb: Callable[[str], None] | None = None,
 ):
-    key = f"{ckpt_file}|{vocab_file}"
+    device = _pick_safe_f5_device()
+    key = f"{ckpt_file}|{vocab_file}|{device}"
     if key in _F5_CACHE:
         return _F5_CACHE[key]
 
     if status_cb:
-        status_cb("제로샷 음성 복제 모델(F5-TTS) 로드 중... (최초 1회 다운로드)")
+        dev_label = "GPU" if device == "cuda" else "CPU 호환 모드"
+        status_cb(f"제로샷 음성 복제 모델(F5-TTS · {dev_label}) 로드 중... (최초 1회 다운로드)")
     from f5_tts.api import F5TTS
 
-    kwargs: dict = {}
+    kwargs: dict = {"device": device}
     if ckpt_file and Path(ckpt_file).exists():
         kwargs["ckpt_file"] = ckpt_file
     if vocab_file and Path(vocab_file).exists():

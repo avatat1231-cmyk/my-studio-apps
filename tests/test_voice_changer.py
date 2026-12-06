@@ -288,6 +288,19 @@ class VoiceChangerTests(unittest.TestCase):
             resolved = resolve_user_voice_reference(ref_voice_path=ref_wav)
             self.assertEqual(resolved, ref_wav)
 
+    def test_smooth_flow_timeline_removes_dead_gaps(self) -> None:
+        from apps.voice_changer.auto_dub import build_smooth_flow_timeline
+
+        sr = 48000
+        c1 = np.ones(int(0.8 * sr), dtype=np.float32) * 0.3
+        c2 = np.ones(int(0.8 * sr), dtype=np.float32) * 0.3
+        c3 = np.ones(int(0.8 * sr), dtype=np.float32) * 0.3
+        # 총 발화 2.4초 + 0.2초 호흡 2개 = 2.8초 -> 3.0초 영상에 맞춤
+        out = build_smooth_flow_timeline([c1, c2, c3], total_duration_sec=3.0, sample_rate=sr)
+        self.assertGreaterEqual(len(out), int(3.0 * sr))
+        # 문장 사이 정적이 0.2초 내외로 짧아져 1.1초 부근(c2 구간)이 살아있어야 함
+        self.assertGreater(float(np.max(np.abs(out[int(1.1 * sr) : int(1.6 * sr)]))), 0.20)
+
 
 if __name__ == "__main__":
     unittest.main()

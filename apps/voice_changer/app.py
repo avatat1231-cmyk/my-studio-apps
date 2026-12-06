@@ -325,6 +325,12 @@ class VoiceChangerWindow(QMainWindow):
             "• 기존 방식: 표준 성우(Edge-TTS) + 48kHz RVC"
         )
         style_row.addWidget(self.dub_style_combo, 1)
+        self.cb_dub_smooth_flow = QCheckBox("🌊 물 흐르듯 연속 발화 (문장 사이 쉼 제거 · 추천)")
+        self.cb_dub_smooth_flow.setChecked(True)
+        self.cb_dub_smooth_flow.setToolTip(
+            "문장 사이의 어색한 정적(공백)을 없애고 0.2초 호흡으로 자연스럽게 이어 붙인 뒤 영상 길이에 전체 속도를 맞춥니다."
+        )
+        style_row.addWidget(self.cb_dub_smooth_flow)
         form.addRow("말투·리듬 엔진:", style_row)
 
         ref_row = QHBoxLayout()
@@ -1274,6 +1280,7 @@ class VoiceChangerWindow(QMainWindow):
         whisper_model = str(self.dub_whisper_combo.currentData())
         pitch_mode = str(self.dub_pitch_combo.currentData())
         ref_voice_str = self.dub_ref_voice_input.text().strip()
+        smooth_flow = self.cb_dub_smooth_flow.isChecked()
         index_rate = float(self.rvc_index_spin.value())
         protect = float(self.rvc_protect_spin.value())
         formant_timbre = float(self.rvc_formant_spin.value())
@@ -1292,6 +1299,7 @@ class VoiceChangerWindow(QMainWindow):
                 segments=parsed_segments,
                 dub_style_mode=dub_style_mode,
                 ref_voice_path=ref_voice_str or None,
+                smooth_flow=smooth_flow,
                 whisper_model=whisper_model,
                 narrator_voice=voice,
                 pitch_mode=pitch_mode,

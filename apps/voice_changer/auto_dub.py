@@ -255,6 +255,66 @@ def place_clips_on_timeline(
     return canvas
 
 
+def build_smooth_flow_timeline(
+    clips: Sequence[np.ndarray],
+    *,
+    total_duration_sec: float,
+    sample_rate: int = 48000,
+    breath_gap_sec: float = 0.20,
+    min_speed: float = 0.84,
+    max_speed: float = 1.24,
+) -> np.ndarray:
+    """문장 사이의 어색한 긴 공백을 제거하고, 자연스러운 호흡(0.20초)으로 물 흐르듯 이어 붙인 뒤
+    원본 영상 길이에 맞춰 전체 속도를 미세 조정합니다.
+    """
+    valid = [c.astype(np.float32) for c in clips if c.size > 0]
+    if not valid:
+        return np.zeros(max(1, int(round(total_duration_sec * sample_rate))), dtype=np.float32)
+
+    gap_samples = max(0, int(round(breath_gap_sec * sample_rate)))
+    fade_len = max(1, int(0.012 * sample_rate))
+    parts: list[np.ndarray] = []
+    for idx, seg in enumerate(valid):
+        s = seg.copy()
+        fl = min(fade_len, len(s) // 4)
+        if fl > 1:
+            s[:fl] *= np.linspace(0.0, 1.0, fl, dtype=np.float32)
+            s[-fl:] *= np.linspace(1.0, 0.0, fl, dtype=np.float32)
+        parts.append(s)
+        if idx + 1 < len(valid) and gap_samples > 0:
+            parts.append(np.zeros(gap_samples, dtype=np.float32))
+
+    merged = np.concatenate(parts)
+    merged_dur = len(merged) / float(sample_rate)
+    target_dur = max(0.5, float(total_duration_sec) - 0.15)
+
+    # 전체 길이가 원본 영상과 차이가 나면 자연스러운 범위 내에서 전체 템포를 미세 맞춤
+    if merged_dur > 0.5 and abs(merged_dur - target_dur) / target_dur > 0.04:
+        ratio = float(np.clip(merged_dur / target_dur, min_speed, max_speed))
+        if abs(ratio - 1.0) >= 0.03:
+            with tempfile.TemporaryDirectory(prefix="smooth_fit_") as td:
+                src_p = Path(td) / "merged.wav"
+                dst_p = Path(td) / "fitted.wav"
+                sf.write(str(src_p), merged, sample_rate, subtype="PCM_16")
+                _time_stretch_wav_ffmpeg(src_p, dst_p, ratio, sample_rate=sample_rate)
+                if dst_p.exists():
+                    fitted, _ = sf.read(str(dst_p), dtype="float32")
+                    if fitted.ndim > 1:
+                        fitted = np.mean(fitted, axis=1)
+                    merged = fitted.astype(np.float32)
+
+    total_samples = max(len(merged), int(round(total_duration_sec * sample_rate)))
+    canvas = np.zeros(total_samples, dtype=np.float32)
+    # 앞쪽에 0.10초 여유를 두고 자연스럽게 시작
+    lead = min(int(0.10 * sample_rate), max(0, total_samples - len(merged)))
+    end = min(total_samples, lead + len(merged))
+    canvas[lead:end] = merged[: end - lead]
+    peak = float(np.max(np.abs(canvas))) if canvas.size else 1.0
+    if peak > 0.95:
+        canvas = canvas * (0.95 / peak)
+    return canvas
+
+
 def build_synced_male_tts_track(
     segments: Sequence[DubSegment],
     output_wav: Path | str,
@@ -263,13 +323,12 @@ def build_synced_male_tts_track(
     voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",
     prosody_profile: VoiceProsodyProfile | None = None,
+    smooth_flow: bool = True,
     sample_rate: int = 48000,
     status_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> Path:
-    """문장별 타임스탬프에 맞춰 차분한 한국어 남성 성우(Edge-TTS) 오디오 트랙을 생성합니다.
-    prosody_profile이 주어지면 화자 원본의 말속도·강약 대비·어미 여운 리듬감을 자동 적용합니다.
-    """
+    """문장별 타임스탬프 또는 물 흐르는 연속 발화(smooth_flow)로 남성 성우 트랙을 생성합니다."""
     import edge_tts
 
     if not segments:
@@ -289,14 +348,42 @@ def build_synced_male_tts_track(
             paths: list[Path] = []
             for idx, seg in enumerate(segments):
                 mp3_path = work / f"seg_{idx:04d}.mp3"
+                txt = re.sub(r"[\x00-\x1f\x7f]+", " ", seg.text).strip()
+                if not txt or not re.search(r"[0-9A-Za-z가-힣]", txt):
+                    paths.append(mp3_path)
+                    continue
                 if status_cb:
                     tag = "내 목소리 습관 반영 음성" if prosody_profile else "차분한 남성 말투 음성"
                     status_cb(f"{tag} 생성 중 ({idx + 1}/{n_segs} 문장)...")
-                comm = edge_tts.Communicate(seg.text.strip(), voice=voice, rate=eff_rate)
-                await comm.save(str(mp3_path))
+
+                saved_ok = False
+                last_exc: Exception | None = None
+                attempts = [
+                    (voice, eff_rate, 0.0),
+                    (voice, eff_rate, 0.6),
+                    ("ko-KR-InJoonNeural", "+0%", 1.2),
+                ]
+                for v_try, r_try, delay_s in attempts:
+                    if delay_s > 0:
+                        await asyncio.sleep(delay_s)
+                    try:
+                        comm = edge_tts.Communicate(txt, voice=v_try, rate=r_try)
+                        await comm.save(str(mp3_path))
+                        if mp3_path.exists() and mp3_path.stat().st_size > 0:
+                            saved_ok = True
+                            break
+                    except Exception as exc:
+                        last_exc = exc
+                        continue
+
+                if not saved_ok and last_exc is not None:
+                    # 1문장 일시 오류로 전체 강의 합성이 멈추지 않도록 무음 처리 대신 로그 후 계속 진행
+                    if status_cb:
+                        status_cb(f"경고: {idx + 1}번 문장 음성 수신 건너뜀 ({last_exc})")
                 paths.append(mp3_path)
                 if progress_cb:
                     progress_cb(int(40 * ((idx + 1) / n_segs)), 100)
+                await asyncio.sleep(0.08)
             return paths
 
         mp3_paths = asyncio.run(_synth_all())
@@ -316,33 +403,41 @@ def build_synced_male_tts_track(
             if prosody_profile is not None:
                 y_trim = apply_prosody_dynamics_to_clip(y_trim, sample_rate, prosody_profile)
 
-            clip_dur = len(y_trim) / float(sample_rate)
-            # 다음 문장 시작 직전(0.06초 여유)까지 허용 슬롯 계산
-            if idx + 1 < n_segs:
-                max_slot = max(0.4, segments[idx + 1].start - seg.start - 0.06)
-            else:
-                max_slot = max(seg.end - seg.start + 0.45, total_duration_sec - seg.start)
+            if not smooth_flow:
+                clip_dur = len(y_trim) / float(sample_rate)
+                # 다음 문장 시작 직전(0.06초 여유)까지 허용 슬롯 계산
+                if idx + 1 < n_segs:
+                    max_slot = max(0.4, segments[idx + 1].start - seg.start - 0.06)
+                else:
+                    max_slot = max(seg.end - seg.start + 0.45, total_duration_sec - seg.start)
 
-            if clip_dur > max_slot and max_slot > 0.3:
-                needed_speed = min(1.30, clip_dur / max_slot)
-                trim_path = work / f"trim_{idx:04d}.wav"
-                sf.write(str(trim_path), y_trim, sample_rate, subtype="PCM_16")
-                stretched_path = _time_stretch_wav_ffmpeg(
-                    trim_path,
-                    work / f"fit_{idx:04d}.wav",
-                    needed_speed,
-                    sample_rate=sample_rate,
-                )
-                y_trim, _ = sf.read(str(stretched_path), dtype="float32")
-                if y_trim.ndim > 1:
-                    y_trim = np.mean(y_trim, axis=1)
+                if clip_dur > max_slot and max_slot > 0.3:
+                    needed_speed = min(1.30, clip_dur / max_slot)
+                    trim_path = work / f"trim_{idx:04d}.wav"
+                    sf.write(str(trim_path), y_trim, sample_rate, subtype="PCM_16")
+                    stretched_path = _time_stretch_wav_ffmpeg(
+                        trim_path,
+                        work / f"fit_{idx:04d}.wav",
+                        needed_speed,
+                        sample_rate=sample_rate,
+                    )
+                    y_trim, _ = sf.read(str(stretched_path), dtype="float32")
+                    if y_trim.ndim > 1:
+                        y_trim = np.mean(y_trim, axis=1)
 
             placed_clips.append((seg.start, y_trim))
             if progress_cb:
                 progress_cb(40 + int(60 * ((idx + 1) / n_segs)), 100)
 
-    total_samples = int(round(max(total_duration_sec, segments[-1].end + 0.5) * sample_rate))
-    timeline = place_clips_on_timeline(placed_clips, total_samples=total_samples, sample_rate=sample_rate)
+    if smooth_flow:
+        timeline = build_smooth_flow_timeline(
+            [arr for _st, arr in placed_clips],
+            total_duration_sec=total_duration_sec,
+            sample_rate=sample_rate,
+        )
+    else:
+        total_samples = int(round(max(total_duration_sec, segments[-1].end + 0.5) * sample_rate))
+        timeline = place_clips_on_timeline(placed_clips, total_samples=total_samples, sample_rate=sample_rate)
     sf.write(str(out), timeline, sample_rate, subtype="PCM_16")
     return out
 
@@ -356,6 +451,7 @@ def auto_dub_media_to_my_voice(
     segments: Sequence[DubSegment] | None = None,
     dub_style_mode: str = "prosody_rvc",  # prosody_rvc | f5_clone | edge_rvc
     ref_voice_path: Path | str | None = None,
+    smooth_flow: bool = True,
     whisper_model: str = "small",
     narrator_voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",
@@ -441,6 +537,7 @@ def auto_dub_media_to_my_voice(
                 voice=narrator_voice,
                 base_rate=base_rate,
                 prosody_profile=prosody_profile if dub_style_mode == "prosody_rvc" else None,
+                smooth_flow=smooth_flow,
                 sample_rate=48000,
                 status_cb=status_cb,
                 progress_cb=(lambda c, t: progress_cb(25 + int(30 * c / max(1, t)), 100)) if progress_cb else None,
