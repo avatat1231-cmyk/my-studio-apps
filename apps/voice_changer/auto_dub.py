@@ -323,18 +323,20 @@ def build_synced_male_tts_track(
     voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",
     prosody_profile: VoiceProsodyProfile | None = None,
-    smooth_flow: bool = True,
+    smooth_flow: bool = False,
     sample_rate: int = 48000,
     status_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> Path:
-    """문장별 타임스탬프 또는 물 흐르는 연속 발화(smooth_flow)로 남성 성우 트랙을 생성합니다."""
+    """원본 문장 시작 시각(자막·화면 싱크)에 맞춰 남성 성우 트랙을 생성합니다.
+    각 문장이 원본보다 너무 일찍 끝나 정적이 생기지 않도록 슬롯 길이에 맞춰 말속도를 양방향(0.84x~1.30x)으로 자연스럽게 보정합니다.
+    """
     import edge_tts
 
     if not segments:
         raise ValueError("합성할 문장 구간이 비어 있습니다.")
 
-    eff_rate = prosody_profile.to_edge_tts_rate_str() if (prosody_profile and base_rate == "+0%") else base_rate
+    eff_rate = base_rate
 
     out = Path(output_wav)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -405,7 +407,7 @@ def build_synced_male_tts_track(
 
             if not smooth_flow:
                 clip_dur = len(y_trim) / float(sample_rate)
-                # 다음 문장 시작 직전(0.06초 여유)까지 허용 슬롯 계산
+                # 원본 시작점(seg.start)과 끝점(seg.end)을 엄격히 유지 (다음 문장 시작 직전 0.06초 여유)
                 if idx + 1 < n_segs:
                     max_slot = max(0.4, segments[idx + 1].start - seg.start - 0.06)
                 else:
@@ -451,7 +453,7 @@ def auto_dub_media_to_my_voice(
     segments: Sequence[DubSegment] | None = None,
     dub_style_mode: str = "prosody_rvc",  # prosody_rvc | f5_clone | edge_rvc
     ref_voice_path: Path | str | None = None,
-    smooth_flow: bool = True,
+    smooth_flow: bool = False,
     whisper_model: str = "small",
     narrator_voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",

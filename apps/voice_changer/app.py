@@ -325,10 +325,11 @@ class VoiceChangerWindow(QMainWindow):
             "• 기존 방식: 표준 성우(Edge-TTS) + 48kHz RVC"
         )
         style_row.addWidget(self.dub_style_combo, 1)
-        self.cb_dub_smooth_flow = QCheckBox("🌊 물 흐르듯 연속 발화 (문장 사이 쉼 제거 · 추천)")
-        self.cb_dub_smooth_flow.setChecked(True)
+        self.cb_dub_smooth_flow = QCheckBox("오디오 전용 연속 이어붙이기 (자막 싱크 무시)")
+        self.cb_dub_smooth_flow.setChecked(False)
         self.cb_dub_smooth_flow.setToolTip(
-            "문장 사이의 어색한 정적(공백)을 없애고 0.2초 호흡으로 자연스럽게 이어 붙인 뒤 영상 길이에 전체 속도를 맞춥니다."
+            "기본 해제(추천): 화면·자막 싱크를 100% 고정한 상태에서 문장별 말속도를 슬롯에 맞춰 정적을 최소화합니다.\n"
+            "체크 시: 자막/화면 싱크를 무시하고 문장 사이를 0.2초 간격으로 붙입니다 (음성 파일 전용)."
         )
         style_row.addWidget(self.cb_dub_smooth_flow)
         form.addRow("말투·리듬 엔진:", style_row)
