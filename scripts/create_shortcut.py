@@ -19,6 +19,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from apps.mp3_player.icon import ensure_icon
+from apps.mr_extractor.icon import ensure_icon as ensure_mr_icon
 from apps.pdf_editor.icon import ensure_icon as ensure_pdf_icon
 from apps.score_player.icon import ensure_icon as ensure_score_icon
 from apps.voice_changer.icon import ensure_icon as ensure_voice_icon
@@ -309,6 +310,48 @@ def create_webtoon_studio_shortcut(
     return lnk_path
 
 
+def create_mr_extractor_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "MR Studio 반주 추출기.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 MR Studio (AI 반주 추출기) Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_mr_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.mr_extractor'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = 'MR Studio MP3/MP4 AI 반주(MR) 추출기'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
 def main(argv: list[str] | None = None) -> int:
     ensure_utf8_console()
     parser = argparse.ArgumentParser(description="프로그램 바로가기(.lnk)를 생성합니다.")
@@ -319,9 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--app",
-        choices=["mp3", "story", "pdf", "score", "voice", "webtoon", "all"],
+        choices=["mp3", "story", "pdf", "score", "voice", "webtoon", "mr", "all"],
         default="all",
-        help="바로가기를 생성할 앱 (mp3, story, pdf, score, voice, webtoon, all)",
+        help="바로가기를 생성할 앱 (mp3, story, pdf, score, voice, webtoon, mr, all)",
     )
     parser.add_argument(
         "--dir",
@@ -350,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.app in ("webtoon", "all"):
         sc6 = create_webtoon_studio_shortcut(dest)
         print(f"바로가기 생성 완료: {sc6}")
+    if args.app in ("mr", "all"):
+        sc7 = create_mr_extractor_shortcut(dest)
+        print(f"바로가기 생성 완료: {sc7}")
     return 0
 
 

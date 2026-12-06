@@ -43,6 +43,8 @@ apps/webtoon_studio/workspace_assets/
 apps/webtoon_studio/projects/
 apps/webtoon_studio/series/
 apps/webtoon_studio/exports/
+apps/mr_extractor/exports/
+apps/mr_extractor/recordings/
 apps/voice_changer/rvc_models/
 apps/voice_changer/rvc_datasets/
 apps/voice_changer/voice_samples/
