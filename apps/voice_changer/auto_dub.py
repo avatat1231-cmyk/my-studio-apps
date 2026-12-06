@@ -23,11 +23,49 @@ from apps.voice_changer.media import (
     get_audio_duration_sec,
     mux_audio_with_video,
 )
+from apps.voice_changer.prosody import (
+    VoiceProsodyProfile,
+    analyze_voice_prosody,
+    apply_prosody_dynamics_to_clip,
+)
 from apps.voice_changer.rvc_bridge import (
+    RVC_DATASETS_DIR,
     estimate_model_target_f0_hz,
     infer_rvc_audio,
+    sanitize_model_name,
 )
 from apps.voice_changer.vc_engine import estimate_median_f0_hz
+
+DUB_STYLE_MODES: list[tuple[str, str]] = [
+    ("prosody_rvc", "🎯 방법 1: 내 목소리 습관(강약·리듬·속도) + 48kHz RVC (추천)"),
+    ("f5_clone", "🧬 방법 2: 제로샷 말투·억양 직접 복제 (F5-TTS)"),
+    ("edge_rvc", "🤖 기존 방식: 표준 성우(Edge-TTS) + 48kHz RVC"),
+]
+
+
+def resolve_user_voice_reference(
+    pth_path: Path | str | None = None,
+    ref_voice_path: Path | str | None = None,
+) -> Path | None:
+    """선생님의 실제 목소리 원본 파일 또는 학습 데이터셋 폴더를 탐색합니다."""
+    if ref_voice_path and str(ref_voice_path).strip():
+        p = Path(str(ref_voice_path).strip())
+        if p.exists():
+            return p
+    if pth_path:
+        p_obj = Path(pth_path)
+        cand_names = [p_obj.parent.name, sanitize_model_name(p_obj.stem), "my_voice"]
+    else:
+        cand_names = ["my_voice"]
+    for nm in cand_names:
+        ds_dir = RVC_DATASETS_DIR / nm
+        if ds_dir.exists() and any(ds_dir.glob("*.wav")):
+            return ds_dir
+    if RVC_DATASETS_DIR.exists():
+        for sub in sorted(RVC_DATASETS_DIR.iterdir()):
+            if sub.is_dir() and any(sub.glob("*.wav")):
+                return sub
+    return None
 
 _WHISPER_CACHE: dict[str, object] = {}
 
@@ -224,15 +262,20 @@ def build_synced_male_tts_track(
     total_duration_sec: float,
     voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",
+    prosody_profile: VoiceProsodyProfile | None = None,
     sample_rate: int = 48000,
     status_cb: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> Path:
-    """문장별 타임스탬프에 맞춰 차분한 한국어 남성 성우(Edge-TTS) 오디오 트랙을 생성합니다."""
+    """문장별 타임스탬프에 맞춰 차분한 한국어 남성 성우(Edge-TTS) 오디오 트랙을 생성합니다.
+    prosody_profile이 주어지면 화자 원본의 말속도·강약 대비·어미 여운 리듬감을 자동 적용합니다.
+    """
     import edge_tts
 
     if not segments:
         raise ValueError("합성할 문장 구간이 비어 있습니다.")
+
+    eff_rate = prosody_profile.to_edge_tts_rate_str() if (prosody_profile and base_rate == "+0%") else base_rate
 
     out = Path(output_wav)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -247,8 +290,9 @@ def build_synced_male_tts_track(
             for idx, seg in enumerate(segments):
                 mp3_path = work / f"seg_{idx:04d}.mp3"
                 if status_cb:
-                    status_cb(f"차분한 남성 말투 음성 생성 중 ({idx + 1}/{n_segs} 문장)...")
-                comm = edge_tts.Communicate(seg.text.strip(), voice=voice, rate=base_rate)
+                    tag = "내 목소리 습관 반영 음성" if prosody_profile else "차분한 남성 말투 음성"
+                    status_cb(f"{tag} 생성 중 ({idx + 1}/{n_segs} 문장)...")
+                comm = edge_tts.Communicate(seg.text.strip(), voice=voice, rate=eff_rate)
                 await comm.save(str(mp3_path))
                 paths.append(mp3_path)
                 if progress_cb:
@@ -268,6 +312,9 @@ def build_synced_male_tts_track(
             y_trim, _ = librosa.effects.trim(y, top_db=34)
             if y_trim.size < int(0.05 * sample_rate):
                 y_trim = y
+
+            if prosody_profile is not None:
+                y_trim = apply_prosody_dynamics_to_clip(y_trim, sample_rate, prosody_profile)
 
             clip_dur = len(y_trim) / float(sample_rate)
             # 다음 문장 시작 직전(0.06초 여유)까지 허용 슬롯 계산
@@ -307,6 +354,8 @@ def auto_dub_media_to_my_voice(
     output_path: Path | str,
     *,
     segments: Sequence[DubSegment] | None = None,
+    dub_style_mode: str = "prosody_rvc",  # prosody_rvc | f5_clone | edge_rvc
+    ref_voice_path: Path | str | None = None,
     whisper_model: str = "small",
     narrator_voice: str = "ko-KR-InJoonNeural",
     base_rate: str = "+0%",
@@ -320,7 +369,7 @@ def auto_dub_media_to_my_voice(
     progress_cb: Callable[[int, int], None] | None = None,
     log_cb: Callable[[str], None] | None = None,
 ) -> Path:
-    """원본 MP4 → (자동 문장 인식) → 차분한 남성 말투(싱크 정렬) → 48kHz RVC 내 목소리 → 스튜디오 EQ → MP4 재합성."""
+    """원본 MP4 → (문장 인식) → [방법 1: 내 목소리 습관+RVC / 방법 2: F5-TTS 제로샷 복제 / 기존 Edge-TTS+RVC] → MP4 재합성."""
     src = Path(source_media)
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -351,47 +400,81 @@ def auto_dub_media_to_my_voice(
                 progress_cb=(lambda c, t: progress_cb(int(25 * c / max(1, t)), 100)) if progress_cb else None,
             )
 
-        # 2) 차분한 한국어 남성 말투로 문장별 싱크 정렬 트랙 생성
-        male_track = build_synced_male_tts_track(
-            dub_segs,
-            work / "synced_male_48k.wav",
-            total_duration_sec=total_dur,
-            voice=narrator_voice,
-            base_rate=base_rate,
-            sample_rate=48000,
-            status_cb=status_cb,
-            progress_cb=(lambda c, t: progress_cb(25 + int(30 * c / max(1, t)), 100)) if progress_cb else None,
-        )
+        # 내 목소리 원본 습관 분석 (방법 1 · 방법 2 공용)
+        prosody_profile: VoiceProsodyProfile | None = None
+        if dub_style_mode in ("prosody_rvc", "f5_clone"):
+            ref_src = resolve_user_voice_reference(pth_path, ref_voice_path)
+            if ref_src is not None:
+                if status_cb:
+                    status_cb(f"내 목소리 원본({ref_src.name})에서 강약·리듬·말속도 습관을 분석하는 중...")
+                prosody_profile = analyze_voice_prosody(ref_src)
+                if log_cb:
+                    log_cb(
+                        f"[습관 프로파일] 속도={prosody_profile.speaking_rate_ratio:.2f}x, "
+                        f"강약대비={prosody_profile.dynamic_contrast:.2f}, "
+                        f"기준F0={prosody_profile.median_f0_hz:.1f}Hz"
+                    )
 
-        # 3) 피치 결정 (남성 성우 F0 → 선생님 모델 실제 평균 F0에 자동 정렬)
-        if pitch_mode == "auto":
-            try:
-                target_f0 = estimate_model_target_f0_hz(pth_path)
-                tts_f0 = estimate_median_f0_hz(male_track)
-                pitch_shift = int(round(12.0 * np.log2(max(75.0, target_f0) / max(75.0, tts_f0))))
-                pitch_shift = max(-8, min(8, pitch_shift))
-            except Exception:
-                pitch_shift = 2
+        # 2) 선택한 방식에 따라 음성 트랙 생성
+        if dub_style_mode == "f5_clone":
+            if not prosody_profile or not prosody_profile.best_ref_wav:
+                raise ValueError("방법 2(제로샷 복제)를 사용하려면 내 목소리 원본 음성 파일(또는 학습 샘플)이 필요합니다.")
+            from apps.voice_changer.zero_shot_tts import build_synced_zero_shot_track
+
+            cloned_track = build_synced_zero_shot_track(
+                dub_segs,
+                work / "f5_cloned_48k.wav",
+                ref_audio_path=prosody_profile.best_ref_wav,
+                total_duration_sec=total_dur,
+                whisper_model=whisper_model,
+                speaking_speed=prosody_profile.speaking_rate_ratio,
+                sample_rate=48000,
+                status_cb=status_cb,
+                progress_cb=(lambda c, t: progress_cb(25 + int(55 * c / max(1, t)), 100)) if progress_cb else None,
+            )
+            rvc_wav = cloned_track
         else:
-            try:
-                pitch_shift = int(pitch_mode)
-            except ValueError:
-                pitch_shift = 0
+            male_track = build_synced_male_tts_track(
+                dub_segs,
+                work / "synced_male_48k.wav",
+                total_duration_sec=total_dur,
+                voice=narrator_voice,
+                base_rate=base_rate,
+                prosody_profile=prosody_profile if dub_style_mode == "prosody_rvc" else None,
+                sample_rate=48000,
+                status_cb=status_cb,
+                progress_cb=(lambda c, t: progress_cb(25 + int(30 * c / max(1, t)), 100)) if progress_cb else None,
+            )
 
-        if progress_cb:
-            progress_cb(58, 100)
-        rvc_wav = infer_rvc_audio(
-            male_track,
-            work / "rvc_48k.wav",
-            pth_path,
-            index_path,
-            pitch=pitch_shift,
-            index_rate=index_rate,
-            protect=protect,
-            formant_timbre=formant_timbre,
-            status_cb=status_cb,
-            log_cb=log_cb,
-        )
+            # 3) 피치 결정 (남성 성우 F0 → 선생님 모델 실제 평균 F0에 자동 정렬)
+            if pitch_mode == "auto":
+                try:
+                    target_f0 = estimate_model_target_f0_hz(pth_path)
+                    tts_f0 = estimate_median_f0_hz(male_track)
+                    pitch_shift = int(round(12.0 * np.log2(max(75.0, target_f0) / max(75.0, tts_f0))))
+                    pitch_shift = max(-8, min(8, pitch_shift))
+                except Exception:
+                    pitch_shift = 2
+            else:
+                try:
+                    pitch_shift = int(pitch_mode)
+                except ValueError:
+                    pitch_shift = 0
+
+            if progress_cb:
+                progress_cb(58, 100)
+            rvc_wav = infer_rvc_audio(
+                male_track,
+                work / "rvc_48k.wav",
+                pth_path,
+                index_path,
+                pitch=pitch_shift,
+                index_rate=index_rate,
+                protect=protect,
+                formant_timbre=formant_timbre,
+                status_cb=status_cb,
+                log_cb=log_cb,
+            )
 
         if progress_cb:
             progress_cb(85, 100)

@@ -247,6 +247,47 @@ class VoiceChangerTests(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(timeline[: int(0.4 * sr)]))), 0.01)
         self.assertGreater(float(np.max(np.abs(timeline[int(0.6 * sr) : int(0.9 * sr)]))), 0.35)
 
+    def test_prosody_profile_and_style_mode_selector(self) -> None:
+        from apps.voice_changer.auto_dub import DUB_STYLE_MODES, resolve_user_voice_reference
+        from apps.voice_changer.prosody import (
+            VoiceProsodyProfile,
+            analyze_voice_prosody,
+            apply_prosody_dynamics_to_clip,
+        )
+
+        self.assertEqual([m[0] for m in DUB_STYLE_MODES], ["prosody_rvc", "f5_clone", "edge_rvc"])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sr = 16000
+            t = np.arange(sr * 5, dtype=np.float32) / sr
+            # 강약 변화가 있는 모의 화자 음성
+            env = 0.25 + 0.20 * np.sin(2 * np.pi * 1.2 * t)
+            wave_sig = env * np.sin(2 * np.pi * 145.0 * t)
+            ref_wav = root / "sample_000.wav"
+            sf.write(str(ref_wav), wave_sig.astype(np.float32), sr)
+
+            prof = analyze_voice_prosody(ref_wav)
+            self.assertEqual(prof.source_count, 1)
+            self.assertEqual(prof.best_ref_wav, str(ref_wav))
+            self.assertGreaterEqual(prof.dynamic_contrast, 1.05)
+
+            # 평탄한 TTS 클립에 화자 강약·어미 여운 적용 검증
+            flat = 0.25 * np.sin(2 * np.pi * 140.0 * np.arange(48000, dtype=np.float32) / 48000.0)
+            styled = apply_prosody_dynamics_to_clip(
+                flat,
+                48000,
+                VoiceProsodyProfile(dynamic_contrast=1.5, ending_softness=0.72),
+            )
+            self.assertEqual(len(styled), len(flat))
+            # 문장 앞부분보다 마지막 15% 어미 구간의 RMS가 부드럽게 낮아졌는지 확인
+            head_rms = float(np.sqrt(np.mean(styled[:24000] ** 2)))
+            tail_rms = float(np.sqrt(np.mean(styled[-7200:] ** 2)))
+            self.assertLess(tail_rms, head_rms)
+
+            resolved = resolve_user_voice_reference(ref_voice_path=ref_wav)
+            self.assertEqual(resolved, ref_wav)
+
 
 if __name__ == "__main__":
     unittest.main()

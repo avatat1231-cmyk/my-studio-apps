@@ -41,6 +41,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from apps.voice_changer.auto_dub import (
+    DUB_STYLE_MODES,
     auto_dub_media_to_my_voice,
     format_segments_for_editor,
     parse_segments_from_editor,
@@ -312,6 +313,29 @@ class VoiceChangerWindow(QMainWindow):
         opt_row.addWidget(QLabel("피치:"))
         opt_row.addWidget(self.dub_pitch_combo)
         form.addRow("전환 설정:", opt_row)
+
+        # 방법 1 (강약·리듬·속도 습관 이식 + RVC) vs 방법 2 (F5-TTS 제로샷 말투 복제) vs 기존 방식 선택
+        style_row = QHBoxLayout()
+        self.dub_style_combo = QComboBox()
+        for mode_id, mode_lbl in DUB_STYLE_MODES:
+            self.dub_style_combo.addItem(mode_lbl, mode_id)
+        self.dub_style_combo.setToolTip(
+            "• 방법 1: 내 목소리 원본에서 강약·말속도·어미 여운 습관을 추출해 반영 + 48kHz RVC\n"
+            "• 방법 2: F5-TTS 제로샷 복제로 내 목소리 원본 파일의 말투·억양을 직접 모사\n"
+            "• 기존 방식: 표준 성우(Edge-TTS) + 48kHz RVC"
+        )
+        style_row.addWidget(self.dub_style_combo, 1)
+        form.addRow("말투·리듬 엔진:", style_row)
+
+        ref_row = QHBoxLayout()
+        self.dub_ref_voice_input = QLineEdit()
+        self.dub_ref_voice_input.setPlaceholderText("(선택) 내 목소리 원본 파일/폴더 — 비워두면 학습된 my_voice 샘플 자동 사용")
+        btn_pick_ref = QPushButton("원본 음성...")
+        btn_pick_ref.clicked.connect(self._pick_dub_ref_voice)
+        ref_row.addWidget(self.dub_ref_voice_input, 1)
+        ref_row.addWidget(btn_pick_ref)
+        form.addRow("습관 원본 음성:", ref_row)
+
         g_layout.addLayout(form)
 
         # 선택적 대본 검수 영역 (문학 용어 오타 수정용)
@@ -1129,6 +1153,16 @@ class VoiceChangerWindow(QMainWindow):
         self.src_input.setText(str(path))
         self.out_input.setText(str(path.with_name(f"{path.stem}_내목소리{suffix}")))
 
+    def _pick_dub_ref_voice(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "내 목소리 습관(강약·리듬) 참조용 원본 파일 선택",
+            "",
+            "오디오/영상 파일 (*.wav *.mp3 *.m4a *.mp4 *.flac);;모든 파일 (*.*)",
+        )
+        if path:
+            self.dub_ref_voice_input.setText(path)
+
     def _pick_dub_output_media(self) -> None:
         current = self.dub_out_input.text().strip() or "output_남성말투_내목소리.mp4"
         path, _ = QFileDialog.getSaveFileName(
@@ -1164,10 +1198,19 @@ class VoiceChangerWindow(QMainWindow):
         self._run_worker(task, done)
 
     def _start_auto_dub(self, *, preview_sec: float | None) -> None:
-        model = self._get_selected_rvc_model()
-        if model is None:
-            return
-        pth_path, idx_path = model
+        dub_style_mode = str(self.dub_style_combo.currentData() or "prosody_rvc")
+        if dub_style_mode == "f5_clone":
+            # 방법 2(F5-TTS)는 RVC 모델 없이도 원본 파일만으로 동작 가능 (있으면 함께 전달)
+            rvc_sel = self.rvc_model_combo.currentData()
+            if isinstance(rvc_sel, dict):
+                pth_path, idx_path = Path(rvc_sel["pth_path"]), rvc_sel.get("index_path")
+            else:
+                pth_path, idx_path = Path(""), None
+        else:
+            model = self._get_selected_rvc_model()
+            if model is None:
+                return
+            pth_path, idx_path = model
 
         src_str = self.dub_src_input.text().strip()
         if not src_str or not Path(src_str).exists():
@@ -1230,11 +1273,13 @@ class VoiceChangerWindow(QMainWindow):
         voice = str(self.dub_voice_combo.currentData())
         whisper_model = str(self.dub_whisper_combo.currentData())
         pitch_mode = str(self.dub_pitch_combo.currentData())
+        ref_voice_str = self.dub_ref_voice_input.text().strip()
         index_rate = float(self.rvc_index_spin.value())
         protect = float(self.rvc_protect_spin.value())
         formant_timbre = float(self.rvc_formant_spin.value())
         studio_eq = self.cb_rvc_studio_eq.isChecked()
-        label = "자동 말투 전환 15초 미리보기" if preview_sec else "전체 MP4 자동 말투 전환"
+        mode_tag = "제로샷 복제" if dub_style_mode == "f5_clone" else ("습관 이식" if dub_style_mode == "prosody_rvc" else "자동 말투 전환")
+        label = f"{mode_tag} 15초 미리보기" if preview_sec else f"전체 MP4 {mode_tag}"
 
         self._set_busy(True, f"{label}을 시작합니다...")
 
@@ -1245,6 +1290,8 @@ class VoiceChangerWindow(QMainWindow):
                 idx_path,
                 out_path,
                 segments=parsed_segments,
+                dub_style_mode=dub_style_mode,
+                ref_voice_path=ref_voice_str or None,
                 whisper_model=whisper_model,
                 narrator_voice=voice,
                 pitch_mode=pitch_mode,
