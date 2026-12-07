@@ -12,7 +12,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from apps.oracle_web.icon import ensure_icon
-from shared.runtime import project_root
+from shared.runtime import ensure_utf8_console, project_root
 
 APP_NAME = "SuperAI_Oracle"
 
@@ -84,6 +84,7 @@ def build_oracle_web(*, onefile: bool = True) -> Path:
 
 
 def main() -> int:
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description="SuperAI Oracle 실행 파일 빌드")
     parser.add_argument("--onefile", action="store_true", default=True, help="단일 .exe 빌드")
     args = parser.parse_args()
