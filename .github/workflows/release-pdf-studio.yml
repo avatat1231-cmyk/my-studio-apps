@@ -60,9 +60,11 @@ jobs:
         run: |
           $tag = "pdf-studio-v1.0.0"
           $exe = "dist/onefile/PDF_Studio.exe"
+          $notes = "apps/pdf_editor/RELEASE_NOTES.md"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $exe --title "PDF Studio v1.0.0 (단일 실행 파일)" --notes "GitHub Actions로 자동 빌드된 PDF Studio 단일 실행 파일입니다."
+            gh release create $tag $exe --title "PDF Studio (Windows 단일 실행 파일)" --notes-file $notes
           } else {
             gh release upload $tag $exe --clobber
+            gh release edit $tag --title "PDF Studio (Windows 단일 실행 파일)" --notes-file $notes
           }
