@@ -40,6 +40,57 @@ class ToolMode(str, Enum):
     ERASER = "eraser"
 
 
+VIEW_LAYOUT_MODES: tuple[str, ...] = ("single", "two_up", "facing")
+
+
+def compute_spread_pages(current_page: int, page_count: int, layout_mode: str) -> list[int | None]:
+    """보기 모드(single | two_up | facing)에 따라 화면에 배치할 [좌측, 우측] 페이지 인덱스를 계산합니다.
+    - single: [current_page]
+    - two_up (두쪽 보기): 홀수 쪽 왼쪽 | 짝수 쪽 오른쪽 (1|2, 3|4, ...)
+    - facing (맞쪽 보기 / 책 제본): 1쪽은 단독 오른쪽 [None, 0], 이후 짝수 쪽 왼쪽 | 홀수 쪽 오른쪽 (2|3, 4|5, ...)
+    """
+    if page_count <= 0:
+        return [None]
+    cur = max(0, min(int(current_page), page_count - 1))
+    mode = (layout_mode or "single").strip().lower()
+    if mode == "two_up":
+        left = (cur // 2) * 2
+        right = left + 1 if left + 1 < page_count else None
+        return [left, right]
+    if mode == "facing":
+        if cur == 0:
+            return [None, 0]
+        left = cur if (cur % 2 == 1) else cur - 1
+        right = left + 1 if left + 1 < page_count else None
+        return [left, right]
+    return [cur]
+
+
+def step_spread_page(current_page: int, page_count: int, layout_mode: str, direction: int) -> int:
+    """보기 모드에 맞춰 이전(-1) / 다음(+1) 스프레드의 대표 페이지 인덱스를 반환합니다."""
+    if page_count <= 0:
+        return 0
+    cur = max(0, min(int(current_page), page_count - 1))
+    step = 1 if direction >= 0 else -1
+    mode = (layout_mode or "single").strip().lower()
+    if mode == "two_up":
+        pair_start = (cur // 2) * 2
+        return max(0, min(page_count - 1, pair_start + step * 2))
+    if mode == "facing":
+        if step > 0:
+            if cur == 0:
+                return 1 if page_count > 1 else 0
+            left = cur if (cur % 2 == 1) else cur - 1
+            return min(page_count - 1, left + 2)
+        if cur == 0:
+            return 0
+        if cur <= 2:
+            return 0
+        left = cur if (cur % 2 == 1) else cur - 1
+        return max(0, left - 2)
+    return max(0, min(page_count - 1, cur + step))
+
+
 class PdfCanvas(QWidget):
     """단일 PDF 페이지를 표시하고 도구 모드에 따라 텍스트 선택 및 편집 이벤트를 전달하는 캔버스."""
 
@@ -56,9 +107,12 @@ class PdfCanvas(QWidget):
     textSelectionChanged = Signal(str)  # selected text
     copyTextRequested = Signal(str)  # copied text
     highlightSelectionRequested = Signal(list)  # list[RectTuple]
+    pageActivated = Signal(int)  # page_index
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._page_index: int = 0
+        self._is_blank_spacer: bool = False
         self._pixmap: QPixmap | None = None
         self._zoom: float = 1.35
         self._tool: ToolMode = ToolMode.SELECT
@@ -129,8 +183,11 @@ class PdfCanvas(QWidget):
         search_rects: list[RectTuple] | None = None,
         text_blocks: list[TextBlockInfo] | None = None,
         text_chars: list[TextCharInfo] | None = None,
+        page_index: int = 0,
     ) -> None:
         image = QImage.fromData(png_bytes, "PNG")
+        self._page_index = int(page_index)
+        self._is_blank_spacer = False
         self._pixmap = QPixmap.fromImage(image)
         self._zoom = zoom
         self._search_rects = list(search_rects or [])
@@ -143,7 +200,22 @@ class PdfCanvas(QWidget):
         self.setFixedSize(self._pixmap.size())
         self.update()
 
+    def set_blank_spacer(self, width_px: int, height_px: int) -> None:
+        """맞쪽 보기(책 표지 1쪽 앞 등)에서 반대편 여백을 표시합니다."""
+        self._is_blank_spacer = True
+        self._pixmap = None
+        self._search_rects.clear()
+        self._text_blocks.clear()
+        self._text_chars.clear()
+        self._hovered_block = None
+        self._sel_anchor = None
+        self._sel_end = None
+        self._selecting_text = False
+        self.setFixedSize(max(120, int(width_px)), max(160, int(height_px)))
+        self.update()
+
     def clear_page(self) -> None:
+        self._is_blank_spacer = False
         self._pixmap = None
         self._search_rects.clear()
         self._text_blocks.clear()
@@ -272,6 +344,12 @@ class PdfCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         if self._pixmap is None:
+            if self._is_blank_spacer:
+                painter.fillRect(self.rect(), QColor(235, 238, 243))
+                pen = QPen(QColor(180, 188, 200), 1.0, Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+                return
             painter.fillRect(self.rect(), QColor(245, 246, 248))
             painter.setPen(QColor(130, 136, 145))
             painter.drawText(
@@ -424,6 +502,7 @@ class PdfCanvas(QWidget):
     def mousePressEvent(self, event) -> None:
         if self._pixmap is None or event.button() != Qt.MouseButton.LeftButton:
             return
+        self.pageActivated.emit(self._page_index)
         self.setFocus()
         pos = event.position()
 

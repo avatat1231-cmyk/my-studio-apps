@@ -320,6 +320,76 @@ class PdfEngineTests(unittest.TestCase):
         finally:
             doc.close()
 
+    def test_view_layout_modes_and_fit_page(self) -> None:
+        from apps.pdf_editor.app import PdfEditorWindow
+        from apps.pdf_editor.canvas import compute_spread_pages, step_spread_page
+
+        # 1) 한쪽 보기
+        self.assertEqual(compute_spread_pages(0, 5, "single"), [0])
+        self.assertEqual(step_spread_page(0, 5, "single", 1), 1)
+
+        # 2) 두쪽 보기 (1쪽|2쪽, 3쪽|4쪽, 5쪽|빈)
+        self.assertEqual(compute_spread_pages(0, 5, "two_up"), [0, 1])
+        self.assertEqual(compute_spread_pages(1, 5, "two_up"), [0, 1])
+        self.assertEqual(compute_spread_pages(2, 5, "two_up"), [2, 3])
+        self.assertEqual(compute_spread_pages(4, 5, "two_up"), [4, None])
+        self.assertEqual(step_spread_page(0, 5, "two_up", 1), 2)
+        self.assertEqual(step_spread_page(2, 5, "two_up", -1), 0)
+
+        # 3) 맞쪽 보기 (책 제본: 표지 1쪽은 오른쪽 [None, 0], 이후 2쪽|3쪽 -> [1, 2], 4쪽|5쪽 -> [3, 4])
+        self.assertEqual(compute_spread_pages(0, 5, "facing"), [None, 0])
+        self.assertEqual(compute_spread_pages(1, 5, "facing"), [1, 2])
+        self.assertEqual(compute_spread_pages(2, 5, "facing"), [1, 2])
+        self.assertEqual(compute_spread_pages(3, 5, "facing"), [3, 4])
+        self.assertEqual(step_spread_page(0, 5, "facing", 1), 1)
+        self.assertEqual(step_spread_page(1, 5, "facing", 1), 3)
+        self.assertEqual(step_spread_page(1, 5, "facing", -1), 0)
+
+        # 4) GUI 오프스크린에서 쪽 맞춤 / 두쪽 / 맞쪽 전환 검증
+        import os
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as td:
+            cfg_p = Path(td) / "settings.ini"
+            with patch("apps.pdf_editor.app._recent_settings_path", return_value=cfg_p):
+                win = PdfEditorWindow()
+                pdf_p = Path(td) / "book.pdf"
+                d = PdfDocument.new_blank()
+                for i in range(4):
+                    if i > 0:
+                        d.insert_blank_page(i)
+                    d.insert_text(i, (72, 100), f"Page {i + 1}", fontsize=18)
+                d.save(pdf_p)
+                d.close()
+
+                win.open_pdf(pdf_p)
+                try:
+                    win._set_view_layout("two_up")
+                    self.assertFalse(win.canvas_right.isHidden())
+                    self.assertEqual(win.canvas._page_index, 0)
+                    self.assertEqual(win.canvas_right._page_index, 1)
+
+                    win._set_view_layout("facing")
+                    self.assertTrue(win.canvas._is_blank_spacer)
+                    self.assertEqual(win.canvas_right._page_index, 0)
+
+                    win._step_page(1)
+                    self.assertFalse(win.canvas._is_blank_spacer)
+                    self.assertEqual(win.canvas._page_index, 1)
+                    self.assertEqual(win.canvas_right._page_index, 2)
+
+                    win._fit_page()
+                    self.assertGreater(win.zoom, 0.2)
+                    win._fit_width()
+                    self.assertGreater(win.zoom, 0.2)
+                finally:
+                    if win.doc is not None:
+                        win.doc.close()
+                    win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

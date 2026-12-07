@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QColorDialog,
     QComboBox,
     QDockWidget,
@@ -53,7 +54,12 @@ from PySide6.QtWidgets import (
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from apps.pdf_editor.canvas import PdfCanvas, ToolMode
+from apps.pdf_editor.canvas import (
+    PdfCanvas,
+    ToolMode,
+    compute_spread_pages,
+    step_spread_page,
+)
 from apps.pdf_editor.converter import images_to_pdf, pdf_to_images, pdf_to_word
 from apps.pdf_editor.dialogs import (
     MergeDialog,
@@ -261,6 +267,7 @@ class PdfEditorWindow(QMainWindow):
         self.doc: PdfDocument | None = None
         self.current_page: int = 0
         self.zoom: float = 1.35
+        self.view_layout_mode: str = "single"  # single | two_up | facing
         self.stroke_color: QColor = QColor(225, 42, 42)
         self.stroke_width: float = 2.0
         self._search_results: dict[int, list[tuple[float, float, float, float]]] = {}
@@ -283,25 +290,39 @@ class PdfEditorWindow(QMainWindow):
     # UI 구성
     # ------------------------------------------------------------------
     def _setup_ui(self) -> None:
-        # 중앙 스크롤 영역 + PDF 캔버스
+        # 중앙 스크롤 영역 + PDF 캔버스 (한쪽 / 두쪽 / 맞쪽 스프레드 지원)
         self.canvas = PdfCanvas()
-        self.canvas.regionCaptured.connect(self._on_region_captured)
-        self.canvas.textBlockClicked.connect(self._on_edit_text_block)
-        self.canvas.addTextRequested.connect(self._on_add_text)
-        self.canvas.placeImageRequested.connect(self._on_place_image)
-        self.canvas.markupRequested.connect(self._on_add_markup)
-        self.canvas.noteRequested.connect(self._on_add_note)
-        self.canvas.shapeRequested.connect(self._on_add_shape)
-        self.canvas.inkRequested.connect(self._on_add_ink)
-        self.canvas.eraseRequested.connect(self._on_erase_annot)
-        self.canvas.zoomRequested.connect(self._adjust_zoom)
-        self.canvas.textSelectionChanged.connect(self._on_text_selection_changed)
-        self.canvas.copyTextRequested.connect(self._on_text_copied)
-        self.canvas.highlightSelectionRequested.connect(self._on_highlight_selection)
+        self.canvas_right = PdfCanvas()
+        self.canvas_right.hide()
+
+        for cvs in (self.canvas, self.canvas_right):
+            cvs.regionCaptured.connect(self._on_region_captured)
+            cvs.textBlockClicked.connect(self._on_edit_text_block)
+            cvs.addTextRequested.connect(self._on_add_text)
+            cvs.placeImageRequested.connect(self._on_place_image)
+            cvs.markupRequested.connect(self._on_add_markup)
+            cvs.noteRequested.connect(self._on_add_note)
+            cvs.shapeRequested.connect(self._on_add_shape)
+            cvs.inkRequested.connect(self._on_add_ink)
+            cvs.eraseRequested.connect(self._on_erase_annot)
+            cvs.zoomRequested.connect(self._adjust_zoom)
+            cvs.textSelectionChanged.connect(self._on_text_selection_changed)
+            cvs.copyTextRequested.connect(self._on_text_copied)
+            cvs.highlightSelectionRequested.connect(self._on_highlight_selection)
+            cvs.pageActivated.connect(self._on_canvas_page_activated)
+
+        self.spread_host = QWidget()
+        self.spread_host.setStyleSheet("background: transparent;")
+        self.spread_layout = QHBoxLayout(self.spread_host)
+        self.spread_layout.setContentsMargins(12, 12, 12, 12)
+        self.spread_layout.setSpacing(14)
+        self.spread_layout.addWidget(self.canvas)
+        self.spread_layout.addWidget(self.canvas_right)
 
         self.scroll_area = _PdfScrollArea()
         self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scroll_area.setWidget(self.canvas)
+        self.scroll_area.setWidgetResizable(False)
+        self.scroll_area.setWidget(self.spread_host)
         self.scroll_area.nextPageRequested.connect(self._scroll_next_page)
         self.scroll_area.prevPageRequested.connect(self._scroll_prev_page)
         self.scroll_area.zoomRequested.connect(self._adjust_zoom)
@@ -391,6 +412,18 @@ class PdfEditorWindow(QMainWindow):
         )
         m_edit.addAction("텍스트 검색", self._focus_search, QKeySequence.StandardKey.Find)
 
+        # 보기 메뉴
+        m_view = mb.addMenu("보기(&V)")
+        m_view.addAction("폭 맞춤", self._fit_width, QKeySequence("Ctrl+1"))
+        m_view.addAction("쪽 맞춤 (한 화면 전체)", self._fit_page, QKeySequence("Ctrl+0"))
+        m_view.addSeparator()
+        self.act_view_single = m_view.addAction("한쪽 보기", lambda: self._set_view_layout("single"))
+        self.act_view_two_up = m_view.addAction("두쪽 보기 (1쪽 | 2쪽)", lambda: self._set_view_layout("two_up"))
+        self.act_view_facing = m_view.addAction("맞쪽 보기 (책 제본 · 2쪽 | 3쪽)", lambda: self._set_view_layout("facing"))
+        for act in (self.act_view_single, self.act_view_two_up, self.act_view_facing):
+            act.setCheckable(True)
+        self.act_view_single.setChecked(True)
+
         # 페이지 메뉴
         m_page = mb.addMenu("페이지(&P)")
         m_page.addAction("왼쪽 90° 회전", lambda: self._rotate_current(-90))
@@ -431,7 +464,7 @@ class PdfEditorWindow(QMainWindow):
 
         prev_btn = QPushButton("◀")
         prev_btn.setFixedWidth(30)
-        prev_btn.clicked.connect(lambda: self._go_to_page(self.current_page - 1))
+        prev_btn.clicked.connect(lambda: self._step_page(-1))
         tb1.addWidget(prev_btn)
 
         self.page_spin = QSpinBox()
@@ -445,7 +478,7 @@ class PdfEditorWindow(QMainWindow):
 
         next_btn = QPushButton("▶")
         next_btn.setFixedWidth(30)
-        next_btn.clicked.connect(lambda: self._go_to_page(self.current_page + 1))
+        next_btn.clicked.connect(lambda: self._step_page(1))
         tb1.addWidget(next_btn)
         tb1.addSeparator()
 
@@ -465,8 +498,32 @@ class PdfEditorWindow(QMainWindow):
         tb1.addWidget(zoom_in)
 
         fit_btn = QPushButton("폭 맞춤")
+        fit_btn.setToolTip("현재 보기 화면의 가로 폭에 딱 맞게 배율 조정 (Ctrl+1)")
         fit_btn.clicked.connect(self._fit_width)
         tb1.addWidget(fit_btn)
+
+        fit_page_btn = QPushButton("쪽 맞춤")
+        fit_page_btn.setToolTip("페이지(또는 펼친 양면) 전체가 스크롤 없이 한 화면에 들어오게 배율 조정 (Ctrl+0)")
+        fit_page_btn.clicked.connect(self._fit_page)
+        tb1.addWidget(fit_page_btn)
+        tb1.addSeparator()
+
+        self.layout_btn_group = QButtonGroup(self)
+        self.layout_btn_group.setExclusive(True)
+        self.layout_buttons: dict[str, QPushButton] = {}
+        for mode_key, lbl, tip in (
+            ("single", "한쪽", "한쪽씩 보기"),
+            ("two_up", "두쪽", "두쪽 보기: 홀수 왼쪽 | 짝수 오른쪽 (1쪽 | 2쪽)"),
+            ("facing", "맞쪽", "맞쪽 보기 (책 제본): 표지 1쪽은 오른쪽, 2쪽|3쪽 짝수 왼쪽 · 홀수 오른쪽"),
+        ):
+            b = QPushButton(lbl)
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setChecked(mode_key == "single")
+            b.clicked.connect(lambda _c=False, mk=mode_key: self._set_view_layout(mk))
+            self.layout_btn_group.addButton(b)
+            self.layout_buttons[mode_key] = b
+            tb1.addWidget(b)
         tb1.addSeparator()
 
         self.search_input = QLineEdit()
@@ -750,19 +807,44 @@ class PdfEditorWindow(QMainWindow):
     def _render_current_page(self) -> None:
         if self.doc is None or self.doc.page_count == 0:
             self.canvas.clear_page()
+            self.canvas_right.hide()
+            self.spread_host.adjustSize()
             self.ocr_banner.hide()
             return
         self.current_page = max(0, min(self.current_page, self.doc.page_count - 1))
-        png = self.doc.render_page_png(self.current_page, zoom=self.zoom)
-        blocks = self.doc.get_text_blocks(self.current_page)
-        chars = self.doc.get_text_chars(self.current_page)
-        rects = self._search_results.get(self.current_page, [])
-        self.canvas.set_page_image(
-            png, self.zoom, search_rects=rects, text_blocks=blocks, text_chars=chars
-        )
+        spread = compute_spread_pages(self.current_page, self.doc.page_count, self.view_layout_mode)
 
-        # 선택 가능한 텍스트가 없는 스캔 페이지면 OCR 안내 배너 표시
-        has_text = bool(chars)
+        def _render_into(cvs: PdfCanvas, page_idx: int | None, fallback_ref: int) -> bool:
+            if page_idx is None:
+                pw, ph = self.doc.page_size(fallback_ref)
+                cvs.set_blank_spacer(int(round(pw * self.zoom)), int(round(ph * self.zoom)))
+                return False
+            png = self.doc.render_page_png(page_idx, zoom=self.zoom)
+            blocks = self.doc.get_text_blocks(page_idx)
+            chars = self.doc.get_text_chars(page_idx)
+            rects = self._search_results.get(page_idx, [])
+            cvs.set_page_image(
+                png,
+                self.zoom,
+                search_rects=rects,
+                text_blocks=blocks,
+                text_chars=chars,
+                page_index=page_idx,
+            )
+            return bool(chars)
+
+        if len(spread) == 1:
+            has_text = _render_into(self.canvas, spread[0], self.current_page)
+            self.canvas_right.hide()
+        else:
+            left_idx, right_idx = spread[0], spread[1]
+            ref_idx = left_idx if left_idx is not None else (right_idx if right_idx is not None else self.current_page)
+            has_left_txt = _render_into(self.canvas, left_idx, ref_idx)
+            has_right_txt = _render_into(self.canvas_right, right_idx, ref_idx)
+            self.canvas_right.show()
+            has_text = has_left_txt or has_right_txt
+
+        self.spread_host.adjustSize()
         self.ocr_banner.setVisible((not has_text) and (not self._ocr_banner_dismissed))
 
         self.page_spin.blockSignals(True)
@@ -809,11 +891,15 @@ class PdfEditorWindow(QMainWindow):
 
     def _scroll_next_page(self) -> None:
         if self.doc is not None and self.current_page < self.doc.page_count - 1:
-            self._go_to_page(self.current_page + 1, scroll_to_bottom=False)
+            nxt = step_spread_page(self.current_page, self.doc.page_count, self.view_layout_mode, 1)
+            if nxt != self.current_page:
+                self._go_to_page(nxt, scroll_to_bottom=False)
 
     def _scroll_prev_page(self) -> None:
         if self.doc is not None and self.current_page > 0:
-            self._go_to_page(self.current_page - 1, scroll_to_bottom=True)
+            prv = step_spread_page(self.current_page, self.doc.page_count, self.view_layout_mode, -1)
+            if prv != self.current_page:
+                self._go_to_page(prv, scroll_to_bottom=True)
 
     def _selected_page_indices(self) -> list[int]:
         """좌측 썸네일에서 선택된 페이지 인덱스 목록(정렬됨)을 반환합니다."""
@@ -867,12 +953,67 @@ class PdfEditorWindow(QMainWindow):
         self.zoom = max(0.4, min(4.0, round(self.zoom + delta, 2)))
         self._render_current_page()
 
+    def _on_canvas_page_activated(self, page_idx: int) -> None:
+        if self.doc is None or not (0 <= page_idx < self.doc.page_count):
+            return
+        if self.current_page != page_idx:
+            self.current_page = page_idx
+            self.page_spin.blockSignals(True)
+            self.page_spin.setValue(self.current_page + 1)
+            self.page_spin.blockSignals(False)
+            if len(self.thumb_list.selectedIndexes()) <= 1:
+                self.thumb_list.blockSignals(True)
+                self.thumb_list.setCurrentRow(self.current_page)
+                self.thumb_list.blockSignals(False)
+
+    def _step_page(self, direction: int) -> None:
+        if self.doc is None:
+            return
+        nxt = step_spread_page(self.current_page, self.doc.page_count, self.view_layout_mode, direction)
+        self._go_to_page(nxt)
+
+    def _set_view_layout(self, mode: str) -> None:
+        if mode not in ("single", "two_up", "facing"):
+            mode = "single"
+        self.view_layout_mode = mode
+        if mode in self.layout_buttons:
+            self.layout_buttons[mode].setChecked(True)
+        self.act_view_single.setChecked(mode == "single")
+        self.act_view_two_up.setChecked(mode == "two_up")
+        self.act_view_facing.setChecked(mode == "facing")
+        names = {"single": "한쪽 보기", "two_up": "두쪽 보기 (1|2)", "facing": "맞쪽 보기 (책 제본 2|3)"}
+        self.status_label.setText(f"보기 모드: {names.get(mode, mode)}")
+        if self.doc is not None:
+            self._render_current_page()
+
+    def _spread_base_dimensions(self) -> tuple[float, float]:
+        """현재 보기 모드에서 100% 배율 기준 전체 (폭, 높이)를 반환합니다."""
+        if self.doc is None or self.doc.page_count == 0:
+            return (595.0, 842.0)
+        spread = compute_spread_pages(self.current_page, self.doc.page_count, self.view_layout_mode)
+        ref = next((p for p in spread if p is not None), self.current_page)
+        if len(spread) == 1:
+            return self.doc.page_size(ref)
+        w1, h1 = self.doc.page_size(spread[0] if spread[0] is not None else ref)
+        w2, h2 = self.doc.page_size(spread[1] if spread[1] is not None else ref)
+        return (w1 + w2 + 14.0, max(h1, h2))
+
     def _fit_width(self) -> None:
         if self.doc is None:
             return
-        page_w, _ = self.doc.page_size(self.current_page)
-        avail = max(300, self.scroll_area.viewport().width() - 36)
-        self.zoom = max(0.4, min(3.5, avail / max(page_w, 1.0)))
+        total_w, _total_h = self._spread_base_dimensions()
+        avail_w = max(300, self.scroll_area.viewport().width() - 40)
+        self.zoom = max(0.3, min(3.5, round(avail_w / max(total_w, 1.0), 3)))
+        self._render_current_page()
+
+    def _fit_page(self) -> None:
+        if self.doc is None:
+            return
+        total_w, total_h = self._spread_base_dimensions()
+        avail_w = max(240, self.scroll_area.viewport().width() - 40)
+        avail_h = max(240, self.scroll_area.viewport().height() - 40)
+        scale = min(avail_w / max(total_w, 1.0), avail_h / max(total_h, 1.0))
+        self.zoom = max(0.25, min(3.5, round(scale, 3)))
         self._render_current_page()
 
     def _focus_search(self) -> None:
@@ -926,6 +1067,7 @@ class PdfEditorWindow(QMainWindow):
             if dlg.exec() != SignaturePadDialog.DialogCode.Accepted:
                 self._tool_actions[ToolMode.SELECT].setChecked(True)
                 self.canvas.set_tool(ToolMode.SELECT)
+                self.canvas_right.set_tool(ToolMode.SELECT)
                 return
             self._pending_signature = dlg.signature_png_bytes()
             self.status_label.setText("서명이 준비되었습니다. 페이지 위에서 드래그하여 배치하세요.")
@@ -949,6 +1091,7 @@ class PdfEditorWindow(QMainWindow):
             }
             self.status_label.setText(tips.get(mode, ""))
         self.canvas.set_tool(mode)
+        self.canvas_right.set_tool(mode)
 
     def _pick_stroke_color(self) -> None:
         c = QColorDialog.getColor(self.stroke_color, self, "도형/펜 색상")
@@ -956,10 +1099,12 @@ class PdfEditorWindow(QMainWindow):
             self.stroke_color = c
             self._refresh_color_btn()
             self.canvas.set_stroke_style(self.stroke_color, self.stroke_width)
+            self.canvas_right.set_stroke_style(self.stroke_color, self.stroke_width)
 
     def _on_stroke_width_changed(self, value: float) -> None:
         self.stroke_width = float(value)
         self.canvas.set_stroke_style(self.stroke_color, self.stroke_width)
+        self.canvas_right.set_stroke_style(self.stroke_color, self.stroke_width)
 
     def _on_region_captured(self, rect_pts: tuple) -> None:
         if self.doc is None:
