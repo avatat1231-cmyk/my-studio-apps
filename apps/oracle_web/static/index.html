@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>초지능 AI 오라클 — 4대 운세 통합</title>
+  <style>
+    :root {
+      --bg: #0c0a0e;
+      --surface: #17131c;
+      --surface-2: #211b29;
+      --border: #382c45;
+      --gold: #e5b869;
+      --gold-dim: #a88342;
+      --crimson: #b8324f;
+      --crimson-glow: rgba(184, 50, 79, 0.35);
+      --text: #f3eff7;
+      --muted: #a69bb3;
+      --ok: #46c98b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+      background: radial-gradient(circle at top, #1d1424 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 16px 14px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px;
+      background: linear-gradient(135deg, #1b1322, #120d17);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      color: var(--gold);
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      font-size: 0.78rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .badge.ok { border-color: rgba(70, 201, 139, 0.45); color: var(--ok); }
+    .btn-ghost {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { border-color: var(--gold); color: var(--gold); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--gold);
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .preset-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .preset-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .preset-btn:hover { border-color: var(--gold); color: var(--gold); }
+
+    .cat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .cat-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .cat-box h3 {
+      margin: 0 0 8px;
+      font-size: 0.86rem;
+      color: var(--gold);
+    }
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #141019;
+      color: var(--muted);
+      font-size: 0.81rem;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+    }
+    .chip input { display: none; }
+    .chip.active {
+      background: rgba(184, 50, 79, 0.25);
+      border-color: var(--crimson);
+      color: #fff;
+      box-shadow: 0 0 0 1px rgba(229, 184, 105, 0.25);
+    }
+    .chip { position: relative; }
+    @media (hover: hover) {
+      .chip[data-desc]:hover::after {
+        content: attr(data-desc);
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 8px);
+        z-index: 30;
+        width: max-content;
+        max-width: 260px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: #1d1626;
+        border: 1px solid var(--gold-dim);
+        color: var(--text);
+        font-size: 0.77rem;
+        line-height: 1.45;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+        pointer-events: none;
+        white-space: normal;
+      }
+    }
+    .method-hint {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: #120e17;
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .method-hint strong { color: var(--gold); }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 10px;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #100d14;
+      color: var(--text);
+      font-size: 0.92rem;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--gold);
+    }
+    textarea { min-height: 76px; resize: vertical; }
+
+    .upload-box {
+      border: 1px dashed var(--gold-dim);
+      border-radius: 12px;
+      padding: 12px;
+      background: #120e17;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .preview-img {
+      max-height: 90px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: none;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .btn-primary {
+      flex: 1;
+      min-width: 210px;
+      padding: 13px 18px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--crimson), #8e2039);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 20px var(--crimson-glow);
+    }
+    .btn-primary:disabled { opacity: 0.55; cursor: wait; }
+
+    .result-section { display: none; }
+    .result-section.visible { display: block; }
+
+    .pillar-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .pillar {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 6px;
+      text-align: center;
+    }
+    .pillar .p-title { font-size: 0.72rem; color: var(--muted); }
+    .pillar .p-hanja { font-size: 1.35rem; font-weight: 800; color: var(--gold); margin: 3px 0; }
+    .pillar .p-hangul { font-size: 0.86rem; }
+    .pillar .p-god { font-size: 0.73rem; color: var(--crimson); margin-top: 2px; }
+
+    .ohaeng-bars {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .oh-item {
+      background: #120e17;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+      text-align: center;
+      font-size: 0.8rem;
+    }
+    .sub-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-top: 10px;
+    }
+    .sub-card h4 { margin: 0 0 6px; color: var(--gold); font-size: 0.92rem; }
+    .tarot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 8px;
+    }
+    .tarot-card {
+      background: #120e17;
+      border: 1px solid var(--gold-dim);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .tarot-card .pos { font-size: 0.74rem; color: var(--gold); }
+    .tarot-card .cname { font-weight: 700; margin: 3px 0; }
+    .tarot-card .ori { font-size: 0.76rem; color: var(--crimson); }
+
+    .reading-body {
+      background: #120e17;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      white-space: pre-wrap;
+      font-size: 0.93rem;
+      line-height: 1.65;
+    }
+
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--gold-dim);
+      border-radius: 16px;
+      padding: 18px;
+      max-width: 440px;
+      width: 92vw;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+
+    @media (max-width: 560px) {
+      .pillar-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>초지능 AI 오라클</h1>
+        <p>소설 「초지능 AI가 사주를 봐 줌」 4대 운세 통합 웹앱</p>
+      </div>
+      <div class="header-actions">
+        <span id="aiBadge" class="badge">연결 확인 중...</span>
+        <span id="lanBadge" class="badge" title="같은 Wi-Fi 스마트폰 접속 주소">LAN: 확인 중</span>
+        <button class="btn-ghost" type="button" onclick="openSettings()">AI 설정</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-title">
+        <span>1. 운세 영역 선택 (다중 선택 가능)</span>
+        <span id="selectedCount" style="font-size:0.8rem;color:var(--muted)">1개 선택됨</span>
+      </div>
+      <div class="preset-bar">
+        <button type="button" class="preset-btn" onclick="applyPreset(['saju','tarot'])">사주 + 타로</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(['saju','tojeong','astrology','ziwei','numerology'])">생년월일 풀세트</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(['tarot','iching','runes','oracle'])">도구·우연성 풀세트</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(['face','palm'])">관상 + 손금</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(['saju','tarot','iching','shinjeom'])">종합 오라클</button>
+      </div>
+
+      <div class="cat-grid">
+        <div class="cat-box">
+          <h3>① 생년월일시 · 숫자 기반</h3>
+          <div class="chip-wrap">
+            <label class="chip active"><input type="checkbox" name="method" value="saju" checked />사주팔자</label>
+            <label class="chip"><input type="checkbox" name="method" value="tojeong" />토정비결</label>
+            <label class="chip"><input type="checkbox" name="method" value="astrology" />서양 점성술</label>
+            <label class="chip"><input type="checkbox" name="method" value="ziwei" />자미두수</label>
+            <label class="chip"><input type="checkbox" name="method" value="numerology" />수비학</label>
+          </div>
+        </div>
+        <div class="cat-box">
+          <h3>② 도구 · 우연성 기반</h3>
+          <div class="chip-wrap">
+            <label class="chip"><input type="checkbox" name="method" value="tarot" />타로 카드</label>
+            <label class="chip"><input type="checkbox" name="method" value="iching" />주역 64괘</label>
+            <label class="chip"><input type="checkbox" name="method" value="runes" />룬 문자</label>
+            <label class="chip"><input type="checkbox" name="method" value="oracle" />오라클 카드</label>
+          </div>
+        </div>
+        <div class="cat-box">
+          <h3>③ 외형 · 신체 사진 기반</h3>
+          <div class="chip-wrap">
+            <label class="chip"><input type="checkbox" name="method" value="face" />관상</label>
+            <label class="chip"><input type="checkbox" name="method" value="palm" />수상(손금)</label>
+            <label class="chip"><input type="checkbox" name="method" value="foot_bone" />족상·골상</label>
+          </div>
+        </div>
+        <div class="cat-box">
+          <h3>④ 영적 직관 · 해몽 · 환경</h3>
+          <div class="chip-wrap">
+            <label class="chip"><input type="checkbox" name="method" value="shinjeom" />AI 신점</label>
+            <label class="chip"><input type="checkbox" name="method" value="dream" />꿈 해몽</label>
+            <label class="chip"><input type="checkbox" name="method" value="fengshui" />풍수지리</label>
+          </div>
+        </div>
+      </div>
+      <div id="methodHint" class="method-hint">
+        <strong>영역 안내</strong> · 항목 위에 마우스를 올리거나 터치하면 간단한 설명이 표시됩니다.
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>2. 정보 입력 및 질문</span></div>
+      <div class="form-grid">
+        <label class="field">이름/별칭
+          <input id="name" type="text" placeholder="홍길동" />
+        </label>
+        <label class="field">출생 연도
+          <input id="year" type="number" value="1990" min="1900" max="2100" />
+        </label>
+        <label class="field">월
+          <input id="month" type="number" value="5" min="1" max="12" />
+        </label>
+        <label class="field">일
+          <input id="day" type="number" value="15" min="1" max="31" />
+        </label>
+        <label class="field">시 (0~23)
+          <input id="hour" type="number" value="14" min="0" max="23" />
+        </label>
+        <label class="field">분
+          <input id="minute" type="number" value="30" min="0" max="59" />
+        </label>
+        <label class="field">달력
+          <select id="calendar_type">
+            <option value="solar">양력</option>
+            <option value="lunar">음력</option>
+          </select>
+        </label>
+        <label class="field">성별
+          <select id="gender">
+            <option value="unknown">선택 안 함</option>
+            <option value="male">남성</option>
+            <option value="female">여성</option>
+          </select>
+        </label>
+        <label class="field">토정비결 연도
+          <select id="target_year"></select>
+        </label>
+      </div>
+
+      <div style="margin-top:10px;">
+        <label class="field">궁금한 질문 / 꿈 내용 / 풍수·고민 메모
+          <textarea id="question" placeholder="예: 올해 이직과 재물 흐름이 궁금합니다. / 어젯밤 용이 하늘로 오르는 꿈을 꿨어요."></textarea>
+        </label>
+      </div>
+
+      <div class="upload-box">
+        <div>
+          <strong style="font-size:0.86rem;color:var(--gold);">사진 첨부 (관상·손금·족상·풍수용, 선택)</strong>
+          <div style="font-size:0.77rem;color:var(--muted);">스마트폰에서는 카메라 촬영 또는 갤러리 선택이 바로 열립니다.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input id="imageInput" type="file" accept="image/*" capture="environment" style="max-width:220px;" />
+          <img id="previewImg" class="preview-img" alt="미리보기" />
+          <button id="clearImageBtn" class="btn-ghost" type="button" onclick="clearImage()" style="display:none;padding:6px 10px;font-size:0.8rem;">사진 취소</button>
+        </div>
+      </div>
+
+      <div class="cta-row">
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.85rem;color:var(--muted);cursor:pointer;">
+          <input id="useAi" type="checkbox" checked style="width:auto;" />
+          초지능 AI(Gemini) 심층 종합 해석 사용
+        </label>
+        <button id="runBtn" class="btn-primary" type="button" onclick="runOracle()">초지능 AI 오라클 실행</button>
+      </div>
+    </section>
+
+    <section id="resultSection" class="card result-section">
+      <div class="card-title">
+        <span>3. 오라클 판독 결과</span>
+        <span id="modeTag" class="badge"></span>
+      </div>
+      <div id="calcBlocks"></div>
+      <div class="sub-card">
+        <h4>초지능 AI 종합 해석</h4>
+        <div id="readingBody" class="reading-body"></div>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="settingsDialog">
+    <h3 style="margin:0 0 10px;color:var(--gold);">Gemini AI 설정</h3>
+    <p style="margin:0 0 10px;font-size:0.82rem;color:var(--muted);">
+      API 키는 PC 로컬(<code>apps/oracle_web/settings.json</code>)에만 저장됩니다.
+    </p>
+    <label class="field" style="margin-bottom:10px;">Gemini API Key
+      <input id="apiKeyInput" type="password" placeholder="AIza... (변경 시에만 입력)" />
+    </label>
+    <label class="field" style="margin-bottom:14px;">모델
+      <input id="modelInput" type="text" value="gemini-3.5-flash-lite" />
+    </label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn-ghost" type="button" onclick="document.getElementById('settingsDialog').close()">닫기</button>
+      <button class="btn-primary" style="min-width:100px;padding:8px 14px;" type="button" onclick="saveSettings()">저장</button>
+    </div>
+  </dialog>
+
+  <script>
+    let imageBase64 = "";
+    let imageMime = "image/jpeg";
+
+    function syncChips() {
+      const boxes = document.querySelectorAll('input[name="method"]');
+      let count = 0;
+      boxes.forEach((cb) => {
+        const label = cb.closest(".chip");
+        if (cb.checked) {
+          label.classList.add("active");
+          count++;
+        } else {
+          label.classList.remove("active");
+        }
+      });
+      document.getElementById("selectedCount").textContent = `${count}개 선택됨`;
+    }
+
+    const METHOD_INFO = {
+      saju: ["사주팔자 (명리학)", "생년월일시 8글자(음양오행)로 타고난 기질, 직업 적성, 평생의 큰 흐름(대운)을 봅니다."],
+      tojeong: ["토정비결", "이지함의 비결을 바탕으로 선택한 연도의 총운 괘와 1월~12월 월별 신수를 가볍게 살핍니다."],
+      astrology: ["서양 점성술 (별자리)", "태어난 날짜와 시각의 태양 별자리·원소·상승궁을 통해 성격과 운의 흐름을 봅니다."],
+      ziwei: ["자미두수 (12궁)", "동양의 별자리 점성술로, 명궁·재백궁·관록궁 등 12궁에 별을 배치해 구체적인 사건·시기를 살핍니다."],
+      numerology: ["수비학 (뉴머롤로지)", "생년월일과 이름 숫자의 고유 에너지(생명수·개인년수)로 인생 주기와 성향을 파악합니다."],
+      tarot: ["타로 카드 (78장)", "무작위로 뽑은 3장의 카드(현재·장애·조언)로 3~6개월 이내 단기 미래와 상대 속마음을 읽습니다."],
+      iching: ["주역 (64괘 동전점)", "6개의 효를 뽑아 만든 괘로 당면한 선택의 길흉화복과 해결 방향을 점칩니다."],
+      runes: ["룬 문자 (룬스톤)", "고대 북유럽 신성 문자가 새겨진 룬스톤을 뽑아 현재 상황의 핵심 메시지와 조언을 얻습니다."],
+      oracle: ["오라클 카드", "정해진 틀 없이 상징적 그림과 문장이 주는 직관적 영감으로 오늘의 조언을 얻습니다."],
+      face: ["관상 (얼굴)", "얼굴 사진이나 특징(이목구비·표정·혈색)을 바탕으로 초년·중년·말년 기질을 살핍니다."],
+      palm: ["수상 (손금)", "손바닥 사진의 생명선·두뇌선·감정선·운명선 등을 통해 건강, 재물, 전환점을 읽습니다."],
+      foot_bone: ["족상 · 골상", "발 모양이나 골격 특징을 통해 타고난 지구력과 말년 복록을 살핍니다."],
+      shinjeom: ["AI 신점", "논리적 풀이보다 영적 직관처럼 지금 답답한 고민에 대한 즉각적인 해답과 통찰을 전합니다."],
+      dream: ["꿈 해몽", "질문란에 적은 꿈의 핵심 상징(용·물·돼지·이빨 등)을 분석해 길흉과 심리를 풀이합니다."],
+      fengshui: ["풍수지리", "집·방·책상 배치 메모나 사진을 바탕으로 공간의 기운과 좋은 방향을 조언합니다."],
+    };
+
+    function showMethodHint(code) {
+      const info = METHOD_INFO[code];
+      const box = document.getElementById("methodHint");
+      if (!info || !box) return;
+      box.innerHTML = `<strong>${esc(info[0])}</strong> · ${esc(info[1])}`;
+    }
+
+    document.querySelectorAll('input[name="method"]').forEach((cb) => {
+      const chip = cb.closest(".chip");
+      const info = METHOD_INFO[cb.value];
+      if (chip && info) {
+        const text = `${info[0]}: ${info[1]}`;
+        chip.setAttribute("data-desc", info[1]);
+        chip.setAttribute("title", text);
+        chip.addEventListener("mouseenter", () => showMethodHint(cb.value));
+      }
+      cb.addEventListener("change", () => {
+        syncChips();
+        showMethodHint(cb.value);
+      });
+    });
+
+    function applyPreset(list) {
+      const set = new Set(list);
+      document.querySelectorAll('input[name="method"]').forEach((cb) => {
+        cb.checked = set.has(cb.value);
+      });
+      syncChips();
+    }
+
+    function clearImage() {
+      const input = document.getElementById("imageInput");
+      const preview = document.getElementById("previewImg");
+      const clearBtn = document.getElementById("clearImageBtn");
+      input.value = "";
+      imageBase64 = "";
+      imageMime = "image/jpeg";
+      preview.src = "";
+      preview.style.display = "none";
+      clearBtn.style.display = "none";
+    }
+
+    document.getElementById("imageInput").addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      const preview = document.getElementById("previewImg");
+      const clearBtn = document.getElementById("clearImageBtn");
+      if (!file) {
+        clearImage();
+        return;
+      }
+      imageMime = file.type || "image/jpeg";
+      const reader = new FileReader();
+      reader.onload = () => {
+        imageBase64 = String(reader.result || "");
+        preview.src = imageBase64;
+        preview.style.display = "block";
+        clearBtn.style.display = "inline-block";
+      };
+      reader.readAsDataURL(file);
+    });
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        const aiBadge = document.getElementById("aiBadge");
+        if (data.has_api_key) {
+          aiBadge.textContent = `AI 준비됨 (${data.model})`;
+          aiBadge.classList.add("ok");
+        } else {
+          aiBadge.textContent = "오프라인 모드 (API 키 미설정)";
+          aiBadge.classList.remove("ok");
+        }
+        document.getElementById("lanBadge").textContent = `모바일: ${data.lan_url}`;
+        if (data.model) document.getElementById("modelInput").value = data.model;
+      } catch (e) {
+        document.getElementById("aiBadge").textContent = "서버 연결 확인 필요";
+      }
+    }
+
+    function openSettings() {
+      document.getElementById("settingsDialog").showModal();
+    }
+
+    async function saveSettings() {
+      const gemini_api_key = document.getElementById("apiKeyInput").value.trim();
+      const model = document.getElementById("modelInput").value.trim() || "gemini-3.5-flash-lite";
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_api_key, model }),
+      });
+      document.getElementById("apiKeyInput").value = "";
+      document.getElementById("settingsDialog").close();
+      function initTargetYearOptions() {
+      const sel = document.getElementById("target_year");
+      const now = new Date();
+      const baseYear = now.getFullYear();
+      const defaultYear = now.getMonth() >= 10 ? baseYear + 1 : baseYear;
+      sel.innerHTML = "";
+      for (let y = baseYear; y <= baseYear + 10; y++) {
+        const opt = document.createElement("option");
+        opt.value = String(y);
+        opt.textContent = y === baseYear ? `${y}년 (올해)` : (y === baseYear + 1 ? `${y}년 (내년)` : `${y}년`);
+        if (y === defaultYear) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    initTargetYearOptions();
+    loadStatus();
+    }
+
+    function esc(str) {
+      return String(str ?? "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function renderCalculations(calc) {
+      const root = document.getElementById("calcBlocks");
+      root.innerHTML = "";
+
+      if (calc.saju) {
+        const s = calc.saju;
+        const pillarsHtml = s.pillars.map((p) => `
+          <div class="pillar">
+            <div class="p-title">${esc(p.name)}</div>
+            <div class="p-hanja">${esc(p.hanja)}</div>
+            <div class="p-hangul">${esc(p.hangul)} (${esc(p.stem_ohaeng)}/${esc(p.branch_ohaeng)})</div>
+            <div class="p-god">${esc(p.ten_god)}</div>
+          </div>
+        `).join("");
+        const ohHtml = Object.entries(s.ohaeng_counts).map(([k, v]) => `
+          <div class="oh-item"><strong>${esc(k)}</strong><div>${v}</div></div>
+        `).join("");
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>사주팔자 (명리학) — 띠: ${esc(s.zodiac_animal)} · 일간: ${esc(s.day_master)}</h4>
+            <div class="pillar-grid">${pillarsHtml}</div>
+            <div style="font-size:0.84rem;color:var(--muted);">
+              ${esc(s.strength)} · 추천 용신: <strong style="color:var(--gold)">${esc(s.yongshin_hint)}</strong> · 대운: ${esc(s.daewoon_direction)}
+            </div>
+            <div class="ohaeng-bars">${ohHtml}</div>
+          </div>
+        `;
+      }
+
+      if (calc.tojeong) {
+        const t = calc.tojeong;
+        const mHtml = (t.monthly_flow || []).map((m) => `
+          <div class="oh-item" style="text-align:left;padding:8px 10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+              <strong>${m.month}월</strong>
+              <span style="font-size:0.74rem;color:var(--gold);">${esc(m.label || "")}</span>
+            </div>
+            <div style="font-size:0.76rem;color:var(--muted);line-height:1.45;">${esc(m.summary)}</div>
+          </div>
+        `).join("");
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>토정비결 (${t.target_year}년 · 괘 ${esc(t.gua_code)} · ${esc(t.overall_tier)})</h4>
+            <div style="font-size:0.88rem;margin-bottom:8px;">${esc(t.upper_theme)}</div>
+            <div class="ohaeng-bars" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">${mHtml}</div>
+          </div>
+        `;
+      }
+
+      if (calc.astrology) {
+        const a = calc.astrology;
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>서양 점성술 — ${esc(a.sun_sign)}</h4>
+            <div style="font-size:0.86rem;color:var(--muted);">
+              원소: ${esc(a.element)} · 성질: ${esc(a.modality)} · 지배행성: ${esc(a.ruling_planet)} · 추정 상승궁: ${esc(a.estimated_ascendant)}
+            </div>
+          </div>
+        `;
+      }
+
+      if (calc.ziwei) {
+        const z = calc.ziwei;
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>자미두수 — 명궁 ${esc(z.ming_palace)} · ${esc(z.bureau)}</h4>
+            <div style="font-size:0.86rem;color:var(--muted);">
+              명궁 주성: ${esc(z.ming_star)} | 관록: ${esc(z.career_star)} | 재백: ${esc(z.wealth_star)}
+            </div>
+          </div>
+        `;
+      }
+
+      if (calc.numerology) {
+        const n = calc.numerology;
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>수비학 — 생명수 ${n.life_path_number} · 올해 개인년수 ${n.personal_year}</h4>
+            <div style="font-size:0.86rem;">${esc(n.life_path_meaning)}</div>
+          </div>
+        `;
+      }
+
+      if (calc.tarot) {
+        const cards = calc.tarot.cards.map((c) => `
+          <div class="tarot-card">
+            <div class="pos">${esc(c.position)}</div>
+            <div class="cname">${esc(c.name)}</div>
+            <div class="ori">${esc(c.orientation)}</div>
+            <div style="font-size:0.8rem;color:var(--muted);margin-top:4px;">${esc(c.keywords)}</div>
+          </div>
+        `).join("");
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>타로 카드 3장 스프레드</h4>
+            <div class="tarot-grid">${cards}</div>
+          </div>
+        `;
+      }
+
+      if (calc.iching) {
+        const ic = calc.iching;
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>주역 64괘 — ${esc(ic.hexagram_name)}</h4>
+            <div style="font-size:0.86rem;">${esc(ic.meaning)} (변효: ${ic.changing_lines.length ? ic.changing_lines.join(", ") + "효" : "없음"})</div>
+          </div>
+        `;
+      }
+
+      if (calc.runes) {
+        const rHtml = calc.runes.runes.map((r) => `
+          <div class="tarot-card">
+            <div class="pos">${esc(r.position)}</div>
+            <div class="cname">${esc(r.name)}</div>
+            <div class="ori">${esc(r.orientation)}</div>
+            <div style="font-size:0.8rem;color:var(--muted);margin-top:4px;">${esc(r.meaning)}</div>
+          </div>
+        `).join("");
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>룬 문자 (엘더 푸타르크)</h4>
+            <div class="tarot-grid">${rHtml}</div>
+          </div>
+        `;
+      }
+
+      if (calc.oracle) {
+        const oc = calc.oracle;
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>오라클 카드 — [${esc(oc.card_title)}]</h4>
+            <div style="font-size:0.88rem;">${esc(oc.message)}</div>
+          </div>
+        `;
+      }
+    }
+
+    async function runOracle() {
+      const methods = Array.from(document.querySelectorAll('input[name="method"]:checked')).map((el) => el.value);
+      if (!methods.length) {
+        alert("최소 1개 이상의 운세 영역을 선택해 주세요.");
+        return;
+      }
+      const btn = document.getElementById("runBtn");
+      btn.disabled = true;
+      btn.textContent = "초지능 AI 연산 중...";
+
+      const payload = {
+        methods,
+        name: document.getElementById("name").value.trim(),
+        year: Number(document.getElementById("year").value),
+        month: Number(document.getElementById("month").value),
+        day: Number(document.getElementById("day").value),
+        hour: Number(document.getElementById("hour").value),
+        minute: Number(document.getElementById("minute").value),
+        calendar_type: document.getElementById("calendar_type").value,
+        gender: document.getElementById("gender").value,
+        target_year: Number(document.getElementById("target_year").value),
+        question: document.getElementById("question").value.trim(),
+        use_ai: document.getElementById("useAi").checked,
+        image_base64: imageBase64,
+        image_mime: imageMime,
+      };
+
+      try {
+        const res = await fetch("/api/read", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "요청 실패");
+
+        renderCalculations(data.calculations || {});
+        document.getElementById("modeTag").textContent = data.ai_mode || "offline";
+        const bodyText = data.ai_error
+          ? `[AI 연결 안내: ${data.ai_error}]\n\n${data.reading || ""}`
+          : (data.reading || "");
+        document.getElementById("readingBody").textContent = bodyText;
+        const sec = document.getElementById("resultSection");
+        sec.classList.add("visible");
+        sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        if (/NetworkError|Failed to fetch|Load failed/i.test(msg)) {
+          alert("서버 연결이 끊겼습니다.\n\nPC에서 실행한 run_oracle_web.bat 검은색 콘솔 창이 닫혀 있지 않은지 확인한 뒤 다시 실행해 주세요.\n(" + msg + ")");
+        } else {
+          alert("오류: " + msg);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "초지능 AI 오라클 실행";
+      }
+    }
+
+    function initTargetYearOptions() {
+      const sel = document.getElementById("target_year");
+      const now = new Date();
+      const baseYear = now.getFullYear();
+      const defaultYear = now.getMonth() >= 10 ? baseYear + 1 : baseYear;
+      sel.innerHTML = "";
+      for (let y = baseYear; y <= baseYear + 10; y++) {
+        const opt = document.createElement("option");
+        opt.value = String(y);
+        opt.textContent = y === baseYear ? `${y}년 (올해)` : (y === baseYear + 1 ? `${y}년 (내년)` : `${y}년`);
+        if (y === defaultYear) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    initTargetYearOptions();
+    loadStatus();
+  </script>
+</body>
+</html>

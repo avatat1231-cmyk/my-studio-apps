@@ -20,6 +20,7 @@ if __package__ in (None, ""):
 
 from apps.mp3_player.icon import ensure_icon
 from apps.mr_extractor.icon import ensure_icon as ensure_mr_icon
+from apps.oracle_web.icon import ensure_icon as ensure_oracle_icon
 from apps.pdf_editor.icon import ensure_icon as ensure_pdf_icon
 from apps.score_player.icon import ensure_icon as ensure_score_icon
 from apps.voice_changer.icon import ensure_icon as ensure_voice_icon
@@ -100,6 +101,48 @@ def create_mp3_shortcut(
     return lnk_path
 
 
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
 def create_story_video_shortcut(
     destination_dir: Path | None = None,
     *,
@@ -125,6 +168,48 @@ def create_story_video_shortcut(
             f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
             f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
             "$sc.Description = '소설 오디오북 영상 변환기 실행'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
             "$sc.Save()",
         ]
     )
@@ -184,6 +269,48 @@ def create_pdf_editor_shortcut(
     return lnk_path
 
 
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
 def create_score_player_shortcut(
     destination_dir: Path | None = None,
     *,
@@ -209,6 +336,48 @@ def create_score_player_shortcut(
             f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
             f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
             "$sc.Description = 'Score Studio 악보 인식 및 멀티 악기 연주'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
             "$sc.Save()",
         ]
     )
@@ -268,6 +437,48 @@ def create_voice_changer_shortcut(
     return lnk_path
 
 
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
 def create_webtoon_studio_shortcut(
     destination_dir: Path | None = None,
     *,
@@ -293,6 +504,48 @@ def create_webtoon_studio_shortcut(
             f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
             f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
             "$sc.Description = 'Webtoon Studio 소설/이미지 7단계 웹툰 제작 스튜디오'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
             "$sc.Save()",
         ]
     )
@@ -352,6 +605,48 @@ def create_mr_extractor_shortcut(
     return lnk_path
 
 
+def create_oracle_web_shortcut(
+    destination_dir: Path | None = None,
+    *,
+    shortcut_name: str = "초지능 AI 오라클.lnk",
+    root: Path | None = None,
+) -> Path:
+    """지정한 폴더에 초지능 AI 오라클 웹앱 Windows 바로가기(.lnk)를 생성합니다."""
+    base = (root or project_root()).resolve()
+    target_dir = (destination_dir or base).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    pythonw = base / ".venv" / "Scripts" / "pythonw.exe"
+    target_exe = pythonw if pythonw.exists() else Path(sys.executable)
+    icon_path = ensure_oracle_icon()
+    lnk_path = target_dir / shortcut_name
+
+    ps_script = "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            f"$sc = $shell.CreateShortcut({_ps_quote(str(lnk_path))})",
+            f"$sc.TargetPath = {_ps_quote(str(target_exe))}",
+            "$sc.Arguments = '-m apps.oracle_web'",
+            f"$sc.WorkingDirectory = {_ps_quote(str(base))}",
+            f"$sc.IconLocation = {_ps_quote(f'{icon_path},0')}",
+            "$sc.Description = '초지능 AI 오라클 — 4대 운세 통합 웹앱'",
+            "$sc.Save()",
+        ]
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+    if not lnk_path.exists():
+        raise RuntimeError(f"바로가기 생성에 실패했습니다: {lnk_path}")
+    return lnk_path
+
+
 def main(argv: list[str] | None = None) -> int:
     ensure_utf8_console()
     parser = argparse.ArgumentParser(description="프로그램 바로가기(.lnk)를 생성합니다.")
@@ -362,9 +657,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--app",
-        choices=["mp3", "story", "pdf", "score", "voice", "webtoon", "mr", "all"],
+        choices=["mp3", "story", "pdf", "score", "voice", "webtoon", "mr", "oracle", "all"],
         default="all",
-        help="바로가기를 생성할 앱 (mp3, story, pdf, score, voice, webtoon, mr, all)",
+        help="바로가기를 생성할 앱 (mp3, story, pdf, score, voice, webtoon, mr, oracle, all)",
     )
     parser.add_argument(
         "--dir",
@@ -396,6 +691,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.app in ("mr", "all"):
         sc7 = create_mr_extractor_shortcut(dest)
         print(f"바로가기 생성 완료: {sc7}")
+    if args.app in ("oracle", "all"):
+        sc8 = create_oracle_web_shortcut(dest)
+        print(f"바로가기 생성 완료: {sc8}")
     return 0
 
 
