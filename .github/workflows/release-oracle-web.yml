@@ -1,0 +1,73 @@
+name: Auto Release SuperAI Oracle EXE
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/oracle_web/**"
+      - "scripts/build_oracle_web_portable.py"
+      - ".github/workflows/release-oracle-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SuperAI Oracle dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests pillow pyinstaller
+
+      - name: Run Oracle Web unit tests
+        shell: pwsh
+        run: |
+          python -m unittest tests/test_oracle_web.py -v
+
+      - name: Build standalone SuperAI_Oracle.exe (--onefile)
+        shell: pwsh
+        run: |
+          python scripts/build_oracle_web_portable.py --onefile
+
+      - name: Smoke test SuperAI_Oracle.exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/onefile/SuperAI_Oracle.exe" -ArgumentList "--no-browser","--port","18765" -PassThru
+          Start-Sleep -Seconds 3
+          if ($p.HasExited) {
+            throw "SuperAI_Oracle.exe exited unexpectedly with code $($p.ExitCode)"
+          }
+          $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18765/api/status" -TimeoutSec 5
+          if (-not $resp.ok) {
+            Stop-Process -Id $p.Id -Force
+            throw "Smoke test /api/status did not return ok=true"
+          }
+          Stop-Process -Id $p.Id -Force
+
+      - name: Update GitHub Release asset (SuperAI_Oracle.exe)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "oracle-web-v1.0.0"
+          $exe = "dist/onefile/SuperAI_Oracle.exe"
+          $notes = "apps/oracle_web/RELEASE_NOTES.md"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $exe --title "초지능 AI 오라클 (SuperAI Oracle Windows 실행 파일)" --notes-file $notes
+          } else {
+            gh release upload $tag $exe --clobber
+            gh release edit $tag --title "초지능 AI 오라클 (SuperAI Oracle Windows 실행 파일)" --notes-file $notes
+          }

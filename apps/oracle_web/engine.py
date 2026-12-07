@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,10 @@ from apps.oracle_web.fortune_calc import (
 )
 
 APP_DIR = Path(__file__).resolve().parent
-SETTINGS_PATH = APP_DIR / "settings.json"
+if getattr(sys, "frozen", False):
+    SETTINGS_PATH = Path(sys.executable).resolve().parent / "oracle_settings.json"
+else:
+    SETTINGS_PATH = APP_DIR / "settings.json"
 FALLBACK_SETTINGS_PATH = APP_DIR.parent / "webtoon_studio" / "settings.json"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = [
