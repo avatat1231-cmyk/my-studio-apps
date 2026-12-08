@@ -13,6 +13,7 @@ from apps.oracle_web.fortune_calc import (
     TAROT_DECK,
     analyze_physiognomy_offline,
     analyze_spiritual_offline,
+    calc_daily_fortune,
     calc_numerology,
     calc_saju_palja,
     calc_tojeong_bigyeol,
@@ -55,6 +56,14 @@ class TestFortuneCalc(unittest.TestCase):
         num = calc_numerology(1990, 5, 15, "홍길동")
         self.assertGreaterEqual(num["life_path_number"], 1)
         self.assertIsNotNone(num["name_number"])
+
+    def test_daily_fortune_keywords_and_caution(self) -> None:
+        import datetime
+        daily = calc_daily_fortune(1969, 2, 2, "lunar", target_date=datetime.date(2026, 12, 8))
+        self.assertEqual(daily["date"], "2026-12-08")
+        self.assertTrue(len(daily["active_keywords"]) >= 3)
+        self.assertTrue(len(daily["caution_patterns"]) >= 2)
+        self.assertTrue(60 <= daily["score"] <= 100)
 
     def test_tools_divination(self) -> None:
         self.assertEqual(len(TAROT_DECK), 78)

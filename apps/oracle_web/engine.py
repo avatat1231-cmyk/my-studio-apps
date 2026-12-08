@@ -13,6 +13,7 @@ import requests
 from apps.oracle_web.fortune_calc import (
     analyze_physiognomy_offline,
     analyze_spiritual_offline,
+    calc_daily_fortune,
     calc_numerology,
     calc_saju_palja,
     calc_tojeong_bigyeol,
@@ -46,6 +47,7 @@ METHOD_CATALOG = {
     "astrology": {"category": "birth", "label": "서양 점성술 (별자리)"},
     "ziwei": {"category": "birth", "label": "자미두수 (12궁)"},
     "numerology": {"category": "birth", "label": "수비학 (뉴머롤로지)"},
+    "daily": {"category": "birth", "label": "오늘의 운세 (일진·키워드·주의패턴)"},
     # 2. 도구·우연성 기반
     "tarot": {"category": "tools", "label": "타로 카드 (78장)"},
     "iching": {"category": "tools", "label": "주역 (64괘 동전점)"},
@@ -130,6 +132,8 @@ def _compute_selected_methods(payload: dict[str, Any]) -> dict[str, Any]:
             results["ziwei"] = calc_ziwei_doushu(year, month, day, hour, gender)
         elif m == "numerology":
             results["numerology"] = calc_numerology(year, month, day, name)
+        elif m == "daily":
+            results["daily"] = calc_daily_fortune(year, month, day, calendar_type)
         elif m == "tarot":
             results["tarot"] = draw_tarot(question=question, count=3, seed=seed)
         elif m == "iching":
@@ -181,6 +185,14 @@ def _build_offline_synthesis(payload: dict[str, Any], calculations: dict[str, An
         n = calculations["numerology"]
         lines.append(
             f"- **수비학**: 생명수 `{n['life_path_number']}` ({n['life_path_meaning']}), 올해 개인년수 `{n['personal_year']}`"
+        )
+    if "daily" in calculations:
+        d = calculations["daily"]
+        kw_str = ", ".join(d["active_keywords"])
+        caut_str = " / ".join(d["caution_patterns"])
+        lines.append(
+            f"- **오늘의 운세 ({d['date']}, {d['today_pillar']})**: 기운 `{d['daily_ten_god']}` ({d['score']}점) · "
+            f"핵심 키워드 [{kw_str}] · 주의 패턴 [{caut_str}]"
         )
     if "tarot" in calculations:
         cards_str = ", ".join(f"{c['position']}: {c['name']}({c['orientation']})" for c in calculations["tarot"]["cards"])

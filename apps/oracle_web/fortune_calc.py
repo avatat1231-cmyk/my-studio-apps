@@ -397,6 +397,128 @@ def calc_ziwei_doushu(year: int, month: int, day: int, hour: int = 12, gender: s
     }
 
 
+TEN_GOD_DAILY_PROFILES = {
+    "비견": {
+        "keywords": ["주체성", "추진력", "독립 판단", "동료 협력"],
+        "caution": ["고집으로 인한 의견 충돌", "남과 비교하며 무리하게 앞서 나가는 패턴"],
+        "tip": "타인의 시선보다 내가 세운 기준과 일정에 집중하면 성과가 단단해집니다.",
+        "score_adj": 4,
+    },
+    "겁재": {
+        "keywords": ["승부수", "돌파력", "경쟁 우위", "결단"],
+        "caution": ["충동적인 지출·투자 결정", "감정이 앞선 단정적 말투"],
+        "tip": "지출 내역을 한 번 더 확인하고, 중요한 계약·약속은 하루 여유를 두고 확정하세요.",
+        "score_adj": -3,
+    },
+    "식신": {
+        "keywords": ["창의력", "꾸준한 실행", "여유와 복록", "표현력"],
+        "caution": ["안일함으로 핵심 마감을 미루는 습관", "과식·생활 리듬 흐트러짐"],
+        "tip": "아이디어가 자연스럽게 풀리는 날입니다. 떠오른 생각을 글이나 결과물로 바로 남기세요.",
+        "score_adj": 9,
+    },
+    "상관": {
+        "keywords": ["예리한 직관", "기획·발표", "틀 깨기", "솔직함"],
+        "caution": ["직설적인 표현으로 생기는 구설", "기존 규칙·윗사람과의 마찰"],
+        "tip": "통찰력이 날카로운 만큼, 조언이나 비판은 한 번 부드럽게 걸러서 전달하면 빛납니다.",
+        "score_adj": 1,
+    },
+    "편재": {
+        "keywords": ["기회 포착", "네트워크", "재물 순환", "유연한 확장"],
+        "caution": ["여러 일을 동시에 벌려 집중력이 분산되는 패턴", "검증 없는 유혹·투기성 제안"],
+        "tip": "새로운 정보나 사람과의 만남 속에 힌트가 있습니다. 핵심 1~2개만 골라 집중하세요.",
+        "score_adj": 7,
+    },
+    "정재": {
+        "keywords": ["안정적 결실", "실속 관리", "신뢰 축적", "정확한 계산"],
+        "caution": ["지나친 계산·인색함으로 인한 서운함 유발", "작은 손실에 얽매여 큰 흐름을 놓치는 패턴"],
+        "tip": "정리정돈과 재정·업무 점검에 최적의 날입니다. 성실한 마무리가 신뢰로 돌아옵니다.",
+        "score_adj": 8,
+    },
+    "편관": {
+        "keywords": ["책임감", "돌파와 해결", "긴장감 있는 집중", "권위"],
+        "caution": ["과도한 압박감으로 인한 피로 누적", "억지로 밀어붙이다 생기는 반발"],
+        "tip": "어려운 과제도 정면으로 마주하면 해결되는 힘은 있습니다. 중간중간 짧은 휴식을 꼭 챙기세요.",
+        "score_adj": -1,
+    },
+    "정관": {
+        "keywords": ["명예·평가", "원칙 준수", "문서·합격운", "균형"],
+        "caution": ["완벽주의로 인한 결정 지연", "형식에 얽매여 유연성을 잃는 패턴"],
+        "tip": "공적인 일, 보고, 약속을 지키면 주변의 인정과 안정된 흐름이 자연스럽게 따릅니다.",
+        "score_adj": 8,
+    },
+    "편인": {
+        "keywords": ["영감·통찰", "특수 분야 탐구", "내면 집중", "독창성"],
+        "caution": ["생각이 꼬리를 물며 불안·의심이 커지는 패턴", "현실 실행 없이 고민만 길어짐"],
+        "tip": "남다른 시각이 강점인 날입니다. 직관으로 얻은 영감을 작은 실행 1가지로 연결해 보세요.",
+        "score_adj": 3,
+    },
+    "정인": {
+        "keywords": ["귀인 도움", "학습·지혜", "회복과 안정", "문서운"],
+        "caution": ["수동적으로 기다리기만 하는 의존적 태도", "변화를 두려워해 기회를 넘기는 패턴"],
+        "tip": "배움, 조언 구하기, 문서 검토에 길한 날입니다. 믿을 만한 사람의 한마디가 큰 힘이 됩니다.",
+        "score_adj": 10,
+    },
+}
+
+
+def calc_daily_fortune(
+    year: int,
+    month: int,
+    day: int,
+    calendar_type: str = "solar",
+    target_date: datetime.date | None = None,
+) -> dict[str, Any]:
+    """오늘의 일진과 본인 사주 일간을 대조해 현재 강하게 작용하는 키워드 및 주의 패턴 산출."""
+    today = target_date or datetime.date.today()
+    solar_y, solar_m, solar_d = (
+        lunar_to_solar(year, month, day) if calendar_type == "lunar" else (year, month, day)
+    )
+    birth_jdn = _julian_day_number(solar_y, solar_m, solar_d)
+    birth_day_stem = (birth_jdn + 9) % 10
+    birth_day_branch = (birth_jdn + 1) % 12
+
+    today_jdn = _julian_day_number(today.year, today.month, today.day)
+    today_stem = (today_jdn + 9) % 10
+    today_branch = (today_jdn + 1) % 12
+
+    ten_god = _get_ten_god(birth_day_stem, today_stem)
+    profile = TEN_GOD_DAILY_PROFILES[ten_god]
+
+    # 지지 관계(충: 6차이, 육합: 합1 또는 합13, 동일: 비화)
+    diff = abs(birth_day_branch - today_branch)
+    pair_sum = birth_day_branch + today_branch
+    if diff == 6:
+        branch_rel = "충(沖) — 환경 변화나 일정 변동이 잦을 수 있어 여유 시간이 필요함"
+        rel_adj = -5
+    elif pair_sum in (1, 13):
+        branch_rel = "육합(六合) — 사람·일과의 호흡이 잘 맞고 순조롭게 이어짐"
+        rel_adj = 7
+    elif birth_day_branch == today_branch:
+        branch_rel = "자형·비화 — 자기 주관이 강해지므로 유연함을 더하면 좋음"
+        rel_adj = 2
+    else:
+        branch_rel = "평온(무난) — 큰 충돌 없이 흐름을 스스로 조절하기 좋은 날"
+        rel_adj = 3
+
+    today_el = CHEONGAN_OHAENG[today_stem]
+    lucky_colors = {"목": "청록·에메랄드", "화": "버건디·코랄", "토": "베이지·골드", "금": "화이트·실버", "수": "네이비·블랙"}
+    score = max(62, min(98, 78 + profile["score_adj"] + rel_adj))
+
+    return {
+        "method": "오늘의 운세 (일진·키워드·주의패턴)",
+        "date": today.isoformat(),
+        "today_pillar": f"{CHEONGAN[today_stem]}{JIJI[today_branch]}({CHEONGAN_HANJA[today_stem]}{JIJI_HANJA[today_branch]}) · {today_el}/{JIJI_OHAENG[today_branch]}",
+        "birth_day_master": f"{CHEONGAN[birth_day_stem]}({CHEONGAN_HANJA[birth_day_stem]})",
+        "daily_ten_god": ten_god,
+        "branch_relation": branch_rel,
+        "score": score,
+        "active_keywords": profile["keywords"],
+        "caution_patterns": profile["caution"],
+        "action_tip": profile["tip"],
+        "lucky_color": lucky_colors[today_el],
+    }
+
+
 def _reduce_number(n: int, keep_masters: bool = True) -> int:
     while n > 9:
         if keep_masters and n in (11, 22, 33):

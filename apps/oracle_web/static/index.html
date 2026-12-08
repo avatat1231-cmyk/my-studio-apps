@@ -366,11 +366,12 @@
         <span id="selectedCount" style="font-size:0.8rem;color:var(--muted)">1개 선택됨</span>
       </div>
       <div class="preset-bar">
+        <button type="button" class="preset-btn" onclick="applyPreset(['daily','oracle'])">오늘의 운세</button>
         <button type="button" class="preset-btn" onclick="applyPreset(['saju','tarot'])">사주 + 타로</button>
         <button type="button" class="preset-btn" onclick="applyPreset(['saju','tojeong','astrology','ziwei','numerology'])">생년월일 풀세트</button>
         <button type="button" class="preset-btn" onclick="applyPreset(['tarot','iching','runes','oracle'])">도구·우연성 풀세트</button>
         <button type="button" class="preset-btn" onclick="applyPreset(['face','palm'])">관상 + 손금</button>
-        <button type="button" class="preset-btn" onclick="applyPreset(['saju','tarot','iching','shinjeom'])">종합 오라클</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(['saju','daily','tarot','iching','shinjeom'])">종합 오라클</button>
       </div>
 
       <div class="cat-grid">
@@ -382,6 +383,7 @@
             <label class="chip"><input type="checkbox" name="method" value="astrology" />서양 점성술</label>
             <label class="chip"><input type="checkbox" name="method" value="ziwei" />자미두수</label>
             <label class="chip"><input type="checkbox" name="method" value="numerology" />수비학</label>
+            <label class="chip"><input type="checkbox" name="method" value="daily" />오늘의 운세</label>
           </div>
         </div>
         <div class="cat-box">
@@ -536,6 +538,7 @@
       astrology: ["서양 점성술 (별자리)", "태어난 날짜와 시각의 태양 별자리·원소·상승궁을 통해 성격과 운의 흐름을 봅니다."],
       ziwei: ["자미두수 (12궁)", "동양의 별자리 점성술로, 명궁·재백궁·관록궁 등 12궁에 별을 배치해 구체적인 사건·시기를 살핍니다."],
       numerology: ["수비학 (뉴머롤로지)", "생년월일과 이름 숫자의 고유 에너지(생명수·개인년수)로 인생 주기와 성향을 파악합니다."],
+      daily: ["오늘의 운세 (일진·키워드·주의패턴)", "오늘 날짜의 일진과 내 사주 일간을 대조해, 지금 강하게 작용하는 키워드와 조심해야 할 패턴을 짚어줍니다."],
       tarot: ["타로 카드 (78장)", "무작위로 뽑은 3장의 카드(현재·장애·조언)로 3~6개월 이내 단기 미래와 상대 속마음을 읽습니다."],
       iching: ["주역 (64괘 동전점)", "6개의 효를 뽑아 만든 괘로 당면한 선택의 길흉화복과 해결 방향을 점칩니다."],
       runes: ["룬 문자 (룬스톤)", "고대 북유럽 신성 문자가 새겨진 룬스톤을 뽑아 현재 상황의 핵심 메시지와 조언을 얻습니다."],
@@ -746,6 +749,31 @@
           <div class="sub-card">
             <h4>수비학 — 생명수 ${n.life_path_number} · 올해 개인년수 ${n.personal_year}</h4>
             <div style="font-size:0.86rem;">${esc(n.life_path_meaning)}</div>
+          </div>
+        `;
+      }
+
+      if (calc.daily) {
+        const d = calc.daily;
+        const kwHtml = (d.active_keywords || []).map((kw) => `
+          <span style="display:inline-block;padding:4px 9px;border-radius:999px;background:rgba(229,184,105,0.14);border:1px solid var(--gold-dim);color:var(--gold);font-size:0.78rem;">#${esc(kw)}</span>
+        `).join("");
+        const cautHtml = (d.caution_patterns || []).map((c) => `<li>${esc(c)}</li>`).join("");
+        root.innerHTML += `
+          <div class="sub-card">
+            <h4>오늘의 운세 (${esc(d.date)} · 일진 ${esc(d.today_pillar)} · ${d.score}점)</h4>
+            <div style="font-size:0.84rem;color:var(--muted);margin-bottom:8px;">
+              오늘 작용 기운: <strong style="color:var(--gold)">${esc(d.daily_ten_god)}</strong> · ${esc(d.branch_relation)} · 행운 색: ${esc(d.lucky_color)}
+            </div>
+            <div style="margin-bottom:8px;">
+              <div style="font-size:0.78rem;color:var(--gold);margin-bottom:4px;">지금 강하게 작용하는 키워드</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">${kwHtml}</div>
+            </div>
+            <div style="background:#140e16;border:1px solid rgba(184,50,79,0.55);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
+              <div style="font-size:0.78rem;color:#ff8ea3;font-weight:700;margin-bottom:2px;">오늘 조심해야 하는 패턴</div>
+              <ul style="margin:0;padding-left:18px;font-size:0.8rem;color:var(--text);">${cautHtml}</ul>
+            </div>
+            <div style="font-size:0.82rem;color:var(--ok);">실천 팁: ${esc(d.action_tip)}</div>
           </div>
         `;
       }
