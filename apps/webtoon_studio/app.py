@@ -99,10 +99,11 @@ from apps.webtoon_studio.stylizer import (
 )
 from shared.runtime import ensure_utf8_console
 
-WORK_ASSETS_DIR = Path(__file__).resolve().parent / "workspace_assets"
-PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
+_WRITABLE_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+WORK_ASSETS_DIR = _WRITABLE_ROOT / "workspace_assets"
+PROJECTS_DIR = _WRITABLE_ROOT / "projects"
 CHECKPOINTS_DIR = PROJECTS_DIR / "checkpoints"
-EXPORTS_DIR = Path(__file__).resolve().parent / "exports"
+EXPORTS_DIR = _WRITABLE_ROOT / "exports"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 

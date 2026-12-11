@@ -8,6 +8,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+import sys
 from typing import Sequence
 
 from apps.webtoon_studio.ai_engine import (
@@ -23,7 +24,8 @@ from apps.webtoon_studio.models import (
 )
 from apps.webtoon_studio.stylizer import export_webtoon_pdf
 
-SERIES_ROOT_DIR = Path(__file__).resolve().parent / "series"
+_SERIES_BASE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+SERIES_ROOT_DIR = _SERIES_BASE / "series"
 BIBLE_FILENAME = "series_bible.json"
 
 

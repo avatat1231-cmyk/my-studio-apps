@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -36,7 +37,8 @@ from apps.webtoon_studio.stylizer import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 APPLIO_PYTHON = PROJECT_ROOT / "tools" / "applio" / ".venv" / "Scripts" / "python.exe"
 LOCAL_SD_WORKER = Path(__file__).resolve().parent / "local_sd_worker.py"
-SETTINGS_PATH = Path(__file__).resolve().parent / "settings.json"
+_WRITABLE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+SETTINGS_PATH = _WRITABLE_DIR / ("webtoon_studio_settings.json" if getattr(sys, "frozen", False) else "settings.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
 STYLE_PROMPT_MAP: dict[str, str] = {
