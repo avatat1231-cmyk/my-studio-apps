@@ -19,6 +19,12 @@ from apps.webtoon_studio.stylizer import render_panel_with_overlays
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
+OUTPUT_DELIVERABLES: list[tuple[str, str]] = [
+    ("webtoon_only", "1. 웹툰만 만들기 (세로 웹툰 PNG)"),
+    ("video_only", "2. 영상(애니메이션)만 만들기 (MP4)"),
+    ("both", "3. 웹툰 + 영상(애니메이션) 같이 만들기 (PNG + MP4)"),
+]
+
 VIDEO_MODES: list[tuple[str, str]] = [
     ("video_only", "1. 영상만 나오는 버전 (무음 웹툰 영상)"),
     ("bgm_only", "2. 배경음악이 있는 버전 (영상 + BGM)"),
@@ -186,6 +192,7 @@ def export_webtoon_video(
     bgm_path: str | Path | None = None,
     tts_voice: str = "ko-KR-SunHiNeural",
     default_panel_sec: float = 3.5,
+    animate: bool = True,
     progress_cb: Callable[[str], None] | None = None,
 ) -> tuple[Path, Path | None]:
     """웹툰 컷 리스트를 선택된 4가지 오디오/자막 모드 중 하나로 MP4 영상으로 내보냅니다."""
@@ -295,7 +302,13 @@ def export_webtoon_video(
 
         raw_video_mp4 = td_path / "video_raw.mp4"
         if progress_cb:
-            progress_cb("영상 인코딩(H.264) 중...")
+            progress_cb("영상 인코딩(H.264 애니메이션) 중...")
+        vf_filter = (
+            f"fps=24,scale={int(vw * 1.06)}:{int(vh * 1.06)},crop={vw}:{vh}:"
+            "x='(iw-ow)/2+sin(t*0.7)*8':y='(ih-oh)/2+cos(t*0.5)*8',format=yuv420p"
+            if animate
+            else "fps=24,format=yuv420p"
+        )
         _run_cmd(
             [
                 ffmpeg_bin,
@@ -307,7 +320,7 @@ def export_webtoon_video(
                 "-i",
                 str(concat_txt),
                 "-vf",
-                "fps=24,format=yuv420p",
+                vf_filter,
                 "-c:v",
                 "libx264",
                 "-preset",

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from apps.webtoon_studio.models import PanelItem, SpeechBubble
 from apps.webtoon_studio.video_exporter import (
+    OUTPUT_DELIVERABLES,
     VIDEO_MODES,
     export_webtoon_video,
     extract_panel_speech_text,
@@ -18,6 +19,7 @@ from apps.webtoon_studio.video_exporter import (
 
 class TestWebtoonVideoExporter(unittest.TestCase):
     def test_video_modes_and_speech_extraction(self) -> None:
+        self.assertEqual([k for k, _ in OUTPUT_DELIVERABLES], ["webtoon_only", "video_only", "both"])
         self.assertEqual([k for k, _ in VIDEO_MODES], ["video_only", "bgm_only", "tts_only", "bgm_and_tts"])
         p = PanelItem(
             index=1,

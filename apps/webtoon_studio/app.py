@@ -98,6 +98,7 @@ from apps.webtoon_studio.stylizer import (
     render_panel_with_overlays,
 )
 from apps.webtoon_studio.video_exporter import (
+    OUTPUT_DELIVERABLES,
     TTS_VOICES,
     VIDEO_MODES,
     export_webtoon_video,
@@ -210,13 +211,25 @@ class _ApiSettingsDialog(QDialog):
 class _VideoExportDialog(QDialog):
     """웹툰 컷을 4가지 버전(무음 / BGM / 음성 자막 / BGM+음성 자막)의 MP4 영상으로 만드는 설정 창."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, default_deliverable: str = "video_only") -> None:
         super().__init__(parent)
-        self.setWindowTitle("🎬 웹툰 영상(MP4) 만들기 — 4가지 버전 선택")
-        self.resize(540, 340)
+        self.setWindowTitle("🎬 결과물 · 영상(애니메이션) 내보내기 설정")
+        self.resize(560, 440)
         layout = QVBoxLayout(self)
 
-        grp_mode = QGroupBox("만들 영상 버전을 선택하세요")
+        grp_deliv = QGroupBox("1단계: 최종 결과물 형태 선택")
+        dv = QVBoxLayout(grp_deliv)
+        self._deliv_group = QButtonGroup(self)
+        for idx, (dkey, dlabel) in enumerate(OUTPUT_DELIVERABLES):
+            rb = QRadioButton(dlabel)
+            rb.setProperty("deliv_key", dkey)
+            if dkey == default_deliverable:
+                rb.setChecked(True)
+            self._deliv_group.addButton(rb, idx)
+            dv.addWidget(rb)
+        layout.addWidget(grp_deliv)
+
+        grp_mode = QGroupBox("2단계: 영상(애니메이션) 오디오 · 자막 버전 선택 (영상 포함 시)")
         mv = QVBoxLayout(grp_mode)
         self._mode_group = QButtonGroup(self)
         self._radios: list[QRadioButton] = []
@@ -267,9 +280,12 @@ class _VideoExportDialog(QDialog):
             self.bgm_edit.setText(path)
 
     def values(self) -> dict:
+        checked_deliv = self._deliv_group.checkedButton()
+        deliverable = str(checked_deliv.property("deliv_key")) if checked_deliv else "video_only"
         checked = self._mode_group.checkedButton()
         mode = str(checked.property("mode_key")) if checked else "bgm_and_tts"
         return {
+            "deliverable": deliverable,
             "mode": mode,
             "bgm_path": self.bgm_edit.text().strip() or None,
             "tts_voice": str(self.voice_combo.currentData() or "ko-KR-SunHiNeural"),
@@ -1155,6 +1171,12 @@ class WebtoonStudioWindow(QMainWindow):
         era_row.addWidget(self.btn_auto_split_series)
         in_v.addLayout(era_row)
 
+        self.deliverable_combo = QComboBox()
+        for dkey, dlbl in OUTPUT_DELIVERABLES:
+            self.deliverable_combo.addItem(dlbl, dkey)
+        self.deliverable_combo.setCurrentIndex(2)
+        self.deliverable_combo.setToolTip("원클릭 완성 후 생성할 최종 결과물(웹툰만 / 영상만 / 웹툰+영상 같이)을 선택합니다.")
+
         self.btn_plan_story = QPushButton("✨ 1단계: 스토리 · 캐릭터 · 컷 콘티 기획 생성")
         self.btn_plan_story.setStyleSheet(
             "background: #0f766e; color: #ffffff; font-weight: bold; padding: 10px 18px; border-radius: 6px;"
@@ -1171,6 +1193,8 @@ class WebtoonStudioWindow(QMainWindow):
         ctrl_row.addWidget(self.panel_count_spin)
         ctrl_row.addWidget(QLabel("영역 분할:"))
         ctrl_row.addWidget(self.section_count_combo)
+        ctrl_row.addWidget(QLabel("결과물:"))
+        ctrl_row.addWidget(self.deliverable_combo)
         ctrl_row.addWidget(self.btn_plan_story)
         ctrl_row.addWidget(self.btn_one_click, 1)
         in_v.addLayout(ctrl_row)
@@ -2440,6 +2464,9 @@ class WebtoonStudioWindow(QMainWindow):
             self._auto_save_progress("color", f"원클릭 전체 공정 완료 ({len(proj.panels)}컷 4단계 작화)")
             self._set_busy(False, f"원클릭 전체 공정 완료 및 자동 저장됨! ({len(proj.panels)}컷)")
             self.tabs.setCurrentIndex(3)
+            deliv = str(self.deliverable_combo.currentData() or "webtoon_only")
+            if deliv in ("video_only", "both"):
+                self._export_video(default_deliverable=deliv)
 
         self._run_worker(task, done)
 
@@ -3186,15 +3213,33 @@ class WebtoonStudioWindow(QMainWindow):
         self.status_lbl.setText(f"{mode_tag} 저장 완료: {saved.name}")
         QMessageBox.information(self, "내보내기 완료", f"{mode_tag}를 저장했습니다:\n{saved}")
 
-    def _export_video(self) -> None:
+    def _export_video(self, *, default_deliverable: str = "video_only") -> None:
         if not self._project.panels:
             QMessageBox.information(self, "컷 없음", "먼저 웹툰 컷을 생성해 주세요.")
             return
-        dlg = _VideoExportDialog(self)
+        dlg = _VideoExportDialog(self, default_deliverable=default_deliverable)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         opts = dlg.values()
+        deliv = opts.get("deliverable", "video_only")
         EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+        if deliv in ("webtoon_only", "both"):
+            saved_scroll = export_vertical_scroll_png(
+                self._project.panels,
+                EXPORTS_DIR / f"{self._project.title}_웹툰.png",
+                target_size=self._project.target_size(),
+                stage_override=self._project.output_stage,
+                color_mode=self._project.output_color_mode,
+            )
+            self._last_export_path = saved_scroll
+            self.btn_open_export.setEnabled(True)
+            if deliv == "webtoon_only":
+                self._project.exported = True
+                self.status_lbl.setText(f"웹툰 저장 완료: {saved_scroll.name}")
+                QMessageBox.information(self, "웹툰 내보내기 완료", f"웹툰 이미지를 저장했습니다:\n{saved_scroll}")
+                return
+
         mode_tag = opts["mode"]
         out_path, _ = QFileDialog.getSaveFileName(
             self,
