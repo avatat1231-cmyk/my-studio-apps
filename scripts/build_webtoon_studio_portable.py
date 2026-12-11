@@ -23,7 +23,6 @@ EXCLUDED_MODULES = [
     "matplotlib",
     "pandas",
     "tkinter",
-    "cv2",
     "transformers",
     "huggingface_hub",
     "diffusers",
