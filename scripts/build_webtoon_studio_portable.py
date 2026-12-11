@@ -49,7 +49,7 @@ def build_webtoon_studio(*, onefile: bool = True) -> Path:
     dist_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    icon_path = ensure_icon(root / "apps" / "webtoon_studio" / "webtoon_studio.ico")
+    icon_path = ensure_icon()
     entry_path = root / "apps" / "webtoon_studio" / "__main__.py"
     readme_path = root / "apps" / "webtoon_studio" / "README.md"
 
