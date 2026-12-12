@@ -40,6 +40,7 @@ desktop.ini
 # App Secrets, User Data & Large AI Models
 apps/webtoon_studio/settings.json
 apps/oracle_web/settings.json
+apps/brick_breaker/rankings.json
 apps/webtoon_studio/workspace_assets/
 apps/webtoon_studio/projects/
 apps/webtoon_studio/series/
