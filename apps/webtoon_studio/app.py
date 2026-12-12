@@ -97,11 +97,6 @@ from apps.webtoon_studio.stylizer import (
     export_webtoon_pdf,
     render_panel_with_overlays,
 )
-from apps.webtoon_studio.video_exporter import (
-    TTS_VOICES,
-    VIDEO_MODES,
-    export_webtoon_video,
-)
 from shared.runtime import ensure_utf8_console
 
 _WRITABLE_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -205,109 +200,6 @@ class _ApiSettingsDialog(QDialog):
             "gemini_api_key": self.api_edit.text().strip(),
             "local_sd_model": self.local_model_edit.text().strip() or "stabilityai/sdxl-turbo",
         }
-
-
-class _VideoExportDialog(QDialog):
-    """웹툰 컷을 4가지 버전(무음 / BGM / 음성 자막 / BGM+음성 자막)의 MP4 영상으로 만드는 설정 창."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("🎬 웹툰 영상(MP4) 만들기 — 4가지 버전 선택")
-        self.resize(540, 340)
-        layout = QVBoxLayout(self)
-
-        grp_mode = QGroupBox("만들 영상 버전을 선택하세요")
-        mv = QVBoxLayout(grp_mode)
-        self._mode_group = QButtonGroup(self)
-        self._radios: list[QRadioButton] = []
-        for idx, (key, label) in enumerate(VIDEO_MODES):
-            rb = QRadioButton(label)
-            rb.setProperty("mode_key", key)
-            if key == "bgm_and_tts":
-                rb.setChecked(True)
-            self._mode_group.addButton(rb, idx)
-            self._radios.append(rb)
-            mv.addWidget(rb)
-        layout.addWidget(grp_mode)
-
-        form = QFormLayout()
-        bgm_row = QHBoxLayout()
-        self.bgm_edit = QLineEdit()
-        self.bgm_edit.setPlaceholderText("비워두면 내장 감성 BGM이 자동 생성됩니다 (선택)")
-        btn_bgm = QPushButton("음악 파일...")
-        btn_bgm.clicked.connect(self._pick_bgm)
-        bgm_row.addWidget(self.bgm_edit, 1)
-        bgm_row.addWidget(btn_bgm)
-        form.addRow("배경음악(BGM):", bgm_row)
-
-        self.voice_combo = QComboBox()
-        for vkey, vlabel in TTS_VOICES:
-            self.voice_combo.addItem(vlabel, vkey)
-        form.addRow("자막 음성 성우:", self.voice_combo)
-
-        self.sec_spin = QDoubleSpinBox()
-        self.sec_spin.setRange(1.5, 12.0)
-        self.sec_spin.setSingleStep(0.5)
-        self.sec_spin.setValue(3.5)
-        self.sec_spin.setSuffix(" 초 (음성 길이에 맞춰 자동 연장)")
-        form.addRow("컷당 기본 시간:", self.sec_spin)
-        layout.addLayout(form)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.button(QDialogButtonBox.StandardButton.Ok).setText("영상 만들기 시작")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
-
-    def _pick_bgm(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "배경음악 파일 선택", "", "오디오 파일 (*.mp3 *.wav *.m4a *.ogg *.flac);;모든 파일 (*.*)"
-        )
-        if path:
-            self.bgm_edit.setText(path)
-
-    def values(self) -> dict:
-        checked = self._mode_group.checkedButton()
-        mode = str(checked.property("mode_key")) if checked else "bgm_and_tts"
-        return {
-            "mode": mode,
-            "bgm_path": self.bgm_edit.text().strip() or None,
-            "tts_voice": str(self.voice_combo.currentData() or "ko-KR-SunHiNeural"),
-            "default_panel_sec": float(self.sec_spin.value()),
-        }
-
-
-class _VideoExportWorker(QThread):
-    status = Signal(str)
-    done = Signal(object, object)
-    failed = Signal(str)
-
-    def __init__(self, panels: list[PanelItem], out_mp4: Path, opts: dict, target_size: tuple[int, int], stage_override: str, color_mode: str, parent=None) -> None:
-        super().__init__(parent)
-        self._panels = panels
-        self._out_mp4 = out_mp4
-        self._opts = opts
-        self._target_size = target_size
-        self._stage_override = stage_override
-        self._color_mode = color_mode
-
-    def run(self) -> None:
-        try:
-            mp4_path, srt_path = export_webtoon_video(
-                self._panels,
-                self._out_mp4,
-                mode=self._opts["mode"],
-                target_size=self._target_size,
-                stage_override=self._stage_override,
-                color_mode=self._color_mode,
-                bgm_path=self._opts["bgm_path"],
-                tts_voice=self._opts["tts_voice"],
-                default_panel_sec=self._opts["default_panel_sec"],
-                progress_cb=lambda msg: self.status.emit(msg),
-            )
-            self.done.emit(mp4_path, srt_path)
-        except Exception as exc:
-            self.failed.emit(str(exc))
 
 
 class _TimelineHistoryDialog(QDialog):
@@ -1651,17 +1543,11 @@ class WebtoonStudioWindow(QMainWindow):
         btn_exp_pdf.setStyleSheet("background: #7c3aed; color: #ffffff; font-weight: bold; padding: 9px 12px;")
         btn_exp_pdf.clicked.connect(self._export_pdf)
 
-        btn_exp_video = QPushButton("🎬 웹툰 영상(MP4) 만들기")
-        btn_exp_video.setStyleSheet("background: #e11d48; color: #ffffff; font-weight: bold; padding: 9px 12px;")
-        btn_exp_video.setToolTip("1) 영상만 / 2) BGM / 3) 자막 음성 / 4) BGM+자막 음성 4가지 버전 중 선택해 MP4로 만듭니다.")
-        btn_exp_video.clicked.connect(self._export_video)
-
         exp_row.addWidget(btn_exp_sec_scroll, 1)
         exp_row.addWidget(btn_exp_scroll)
         exp_row.addWidget(btn_exp_16_9)
         exp_row.addWidget(btn_exp_pngs)
         exp_row.addWidget(btn_exp_pdf)
-        exp_row.addWidget(btn_exp_video)
         layout.addLayout(exp_row)
         return tab
 
@@ -3185,52 +3071,6 @@ class WebtoonStudioWindow(QMainWindow):
         self.btn_open_export.setEnabled(True)
         self.status_lbl.setText(f"{mode_tag} 저장 완료: {saved.name}")
         QMessageBox.information(self, "내보내기 완료", f"{mode_tag}를 저장했습니다:\n{saved}")
-
-    def _export_video(self) -> None:
-        if not self._project.panels:
-            QMessageBox.information(self, "컷 없음", "먼저 웹툰 컷을 생성해 주세요.")
-            return
-        dlg = _VideoExportDialog(self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        opts = dlg.values()
-        EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        mode_tag = opts["mode"]
-        out_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "웹툰 영상(MP4) 저장",
-            str(EXPORTS_DIR / f"{self._project.title}_{mode_tag}.mp4"),
-            "MP4 영상 (*.mp4)",
-        )
-        if not out_path:
-            return
-
-        self.status_lbl.setText("웹툰 영상(MP4) 제작을 시작합니다...")
-        self._video_worker = _VideoExportWorker(
-            list(self._project.panels),
-            Path(out_path),
-            opts,
-            self._project.target_size(),
-            self._project.output_stage,
-            self._project.output_color_mode,
-            parent=self,
-        )
-        self._video_worker.status.connect(self.status_lbl.setText)
-        self._video_worker.done.connect(self._on_video_export_done)
-        self._video_worker.failed.connect(lambda err: QMessageBox.critical(self, "영상 제작 오류", err))
-        self._video_worker.start()
-
-    def _on_video_export_done(self, mp4_path: Path, srt_path: Path | None) -> None:
-        self._last_export_path = mp4_path
-        self._project.exported = True
-        self.btn_open_export.setEnabled(True)
-        self.status_lbl.setText(f"웹툰 영상(MP4) 저장 완료: {mp4_path.name}")
-        extra = f"\n자막 파일: {srt_path.name}" if srt_path else ""
-        QMessageBox.information(
-            self,
-            "웹툰 영상 완성",
-            f"웹툰 영상(MP4)을 완성했습니다!\n\n저장 위치: {mp4_path}{extra}",
-        )
 
     def _open_last_export(self) -> None:
         if self._last_export_path and self._last_export_path.exists():
