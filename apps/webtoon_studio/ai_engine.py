@@ -51,6 +51,11 @@ STYLE_PROMPT_MAP: dict[str, str] = {
         "consistent classical storybook art style"
     ),
     "clean_daily": "Clean modern Korean slice-of-life webtoon style, soft pastel palette, minimalist crisp outlines, friendly character design",
+    "80s_geukhwa": (
+        "1980s classic Korean Geukhwa manhwa comic illustration style (Lee Hyun-se and Park Bong-seong inspired), "
+        "bold hand-inked G-pen outlines, dramatic cross-hatching shadows, expressive realistic retro Korean characters, "
+        "warm muted vintage newsprint paper wash, subtle retro print texture, nostalgic 1980s Seoul comic magazine aesthetic"
+    ),
 }
 
 STAGE_PROMPT_MAP: dict[StageName, str] = {

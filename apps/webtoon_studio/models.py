@@ -46,6 +46,7 @@ ART_STYLES: list[tuple[str, str]] = [
     ("action_fantasy", "역동적 액션/판타지 웹툰 (강한 명암 + 드라마틱 연출)"),
     ("traditional_ink", "고전 한국화/수묵 담채 웹툰 (고전 시가·고전 소설 추천)"),
     ("clean_daily", "깔끔한 일상툰/감성 컷툰 (파스텔 톤 · 읽기 편한 스타일)"),
+    ("80s_geukhwa", "80년대 고전 극화체 만화 (이현세·박봉성 스타일 · 굵은 펜선+빈티지 지면)"),
 ]
 
 ERA_PRESETS: list[tuple[str, str]] = [

@@ -2990,6 +2990,8 @@ class WebtoonStudioWindow(QMainWindow):
             target_size=self._project.target_size(),
             stage_override=self._project.output_stage,
             color_mode=self._project.output_color_mode,
+            geukhwa_mode=(self._project.art_style == "80s_geukhwa"),
+            title=self._project.title,
         )
         self._last_export_path = saved
         self._project.exported = True

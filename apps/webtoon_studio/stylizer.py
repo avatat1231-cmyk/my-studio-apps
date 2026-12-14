@@ -535,6 +535,37 @@ def render_panel_with_overlays(
 # ----------------------------------------------------------------------
 # 5. 최종 내보내기 (세로 웹툰 합본 PNG / 16:9 유튜브 슬라이드 / 개별 PNG / PDF)
 # ----------------------------------------------------------------------
+def apply_geukhwa_panel_frame(img: Image.Image, panel_index: int) -> Image.Image:
+    """80년대 고전 극화체 스타일: 따뜻한 빈티지 지면 색감 + 굵은 검정 테두리 + 좌상단 컷 번호 배지."""
+    # 살짝 따뜻한 뉴스프린트 톤 보정
+    warm = img.copy().convert("RGB")
+    arr = np.asarray(warm, dtype=np.float32)
+    arr[:, :, 0] = np.clip(arr[:, :, 0] * 1.02 + 6, 0, 255)
+    arr[:, :, 1] = np.clip(arr[:, :, 1] * 1.00 + 3, 0, 255)
+    arr[:, :, 2] = np.clip(arr[:, :, 2] * 0.90, 0, 255)
+    framed = Image.fromarray(arr.astype(np.uint8), mode="RGB")
+
+    draw = ImageDraw.Draw(framed)
+    w, h = framed.size
+    bw = max(3, w // 180)
+    for i in range(bw):
+        draw.rectangle([i, i, w - 1 - i, h - 1 - i], outline=(18, 18, 18))
+
+    badge_sz = max(24, min(38, w // 22))
+    draw.rectangle([0, 0, badge_sz, badge_sz], fill=(18, 18, 18))
+    font = load_korean_font(max(14, int(badge_sz * 0.58)))
+    num_txt = str(panel_index)
+    tb = draw.textbbox((0, 0), num_txt, font=font)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    draw.text(
+        ((badge_sz - tw) / 2, (badge_sz - th) / 2 - 2),
+        num_txt,
+        fill=(248, 244, 232),
+        font=font,
+    )
+    return framed
+
+
 def export_vertical_scroll_png(
     panels: Sequence[PanelItem],
     output_path: Path | str,
@@ -545,12 +576,14 @@ def export_vertical_scroll_png(
     target_size: tuple[int, int] = (720, 1280),
     stage_override: str = "auto",
     color_mode: str = "color",
+    geukhwa_mode: bool = False,
+    title: str = "",
 ) -> Path:
     """모든 컷을 네이버/카카오 웹툰 스타일의 세로 연속 스크롤 PNG 1장으로 합쳐 저장합니다."""
     if not panels:
         raise ValueError("내보낼 컷이 없습니다.")
     rendered: list[Image.Image] = []
-    for p in panels:
+    for idx, p in enumerate(panels, start=1):
         img = render_panel_with_overlays(
             p,
             target_size=target_size,
@@ -559,13 +592,32 @@ def export_vertical_scroll_png(
         )
         scale = target_width / max(1, img.width)
         nh = max(1, int(round(img.height * scale)))
-        rendered.append(img.resize((target_width, nh), Image.Resampling.LANCZOS))
+        resized = img.resize((target_width, nh), Image.Resampling.LANCZOS)
+        if geukhwa_mode:
+            resized = apply_geukhwa_panel_frame(resized, p.index or idx)
+        rendered.append(resized)
 
-    total_h = panel_gap + sum(im.height + panel_gap for im in rendered)
-    canvas = Image.new("RGB", (target_width, total_h), bg_color)
-    y = panel_gap
+    margin_x = 24 if geukhwa_mode else 0
+    header_h = 96 if geukhwa_mode else 0
+    actual_bg = (243, 235, 216) if geukhwa_mode else bg_color
+    total_w = target_width + margin_x * 2
+    total_h = header_h + panel_gap + sum(im.height + panel_gap for im in rendered)
+    canvas = Image.new("RGB", (total_w, total_h), actual_bg)
+
+    if geukhwa_mode:
+        draw = ImageDraw.Draw(canvas)
+        banner_title = f"극화 (劇畵) - {title.strip() or '웹툰'}"
+        tfont = load_korean_font(34)
+        tb = draw.textbbox((0, 0), banner_title, font=tfont)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        bx0, by0 = max(24, (total_w - tw) // 2 - 36), 20
+        bx1, by1 = min(total_w - 24, bx0 + tw + 72), by0 + th + 28
+        draw.rectangle([bx0, by0, bx1, by1], fill=(235, 224, 198), outline=(24, 24, 24), width=3)
+        draw.text(((total_w - tw) / 2, by0 + 12), banner_title, fill=(18, 18, 18), font=tfont)
+
+    y = header_h + panel_gap
     for im in rendered:
-        canvas.paste(im, (0, y))
+        canvas.paste(im, (margin_x, y))
         y += im.height + panel_gap
 
     out = Path(output_path)
