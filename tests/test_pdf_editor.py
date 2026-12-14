@@ -390,6 +390,36 @@ class PdfEngineTests(unittest.TestCase):
                         win.doc.close()
                     win.close()
 
+    def test_system_fonts_and_old_hangul_conversion(self) -> None:
+        from apps.pdf_editor.engine import list_system_fonts
+
+        fonts = list_system_fonts()
+        self.assertGreater(len(fonts), 0)
+        old_fonts = [f for f in fonts if f.get("old_hangul")]
+        self.assertGreater(len(old_fonts), 0)
+        picked_font = Path(str(old_fonts[0]["path"]))
+
+        doc = PdfDocument.new_blank()
+        try:
+            # 중세국어(아래아) 포함 텍스트 삽입 후 선택 글꼴로 일괄/부분 변환 검증
+            sample = "나랏말\u110a\u119e미"
+            doc.insert_text(0, (72, 120), sample, fontsize=18)
+            doc.insert_text(0, (72, 260), "일반 현대국어 줄", fontsize=14)
+
+            cnt_region = doc.convert_font_in_pages(
+                picked_font,
+                page_indices=[0],
+                rect=(50, 90, 300, 150),
+                only_old_hangul=True,
+            )
+            self.assertEqual(cnt_region, 1)
+            self.assertIn("나랏말", doc.raw[0].get_text())
+
+            cnt_all = doc.convert_font_in_pages(picked_font, page_indices=[0], only_old_hangul=False)
+            self.assertGreaterEqual(cnt_all, 2)
+        finally:
+            doc.close()
+
 
 if __name__ == "__main__":
     unittest.main()

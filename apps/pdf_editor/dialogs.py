@@ -570,3 +570,92 @@ class OcrResultDialog(QDialog):
         if file_path:
             Path(file_path).write_text(self.editor.toPlainText(), encoding="utf-8")
             QMessageBox.information(self, "저장 완료", f"저장했습니다:\n{file_path}")
+
+
+# ----------------------------------------------------------------------
+# 9. 내장 글꼴 일괄 / 부분 변환 대화상자 (옛한글 · 중세국어 복구)
+# ----------------------------------------------------------------------
+class FontConvertDialog(QDialog):
+    def __init__(
+        self,
+        fonts: list[dict[str, object]],
+        total_pages: int,
+        current_page: int,
+        *,
+        has_region: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("내장 글꼴 변환 (옛한글 · 중세국어 복구)")
+        self.resize(520, 320)
+        self._all_fonts = fonts
+
+        layout = QVBoxLayout(self)
+        info = QLabel(
+            "웹 문서·Gemini PDF 등에서 중세국어(아래아 ㆍ 등)가 깨질 때,\n"
+            "PC에 설치된 옛한글 지원 글꼴로 일괄 또는 부분 변환해 읽을 수 있게 합니다."
+        )
+        info.setStyleSheet("color: #334155;")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        self.cb_old_only = QCheckBox("옛한글(중세국어) 지원 글꼴만 보기")
+        self.cb_old_only.setChecked(any(bool(f.get("old_hangul")) for f in fonts))
+        self.cb_old_only.toggled.connect(self._reload_font_combo)
+        form.addRow("필터:", self.cb_old_only)
+
+        self.font_combo = QComboBox()
+        form.addRow("대상 내장 글꼴:", self.font_combo)
+
+        self.radio_cur = QRadioButton(f"현재 페이지 ({current_page + 1}쪽) 일괄 변환")
+        self.radio_all = QRadioButton(f"전체 페이지 (1 ~ {total_pages}쪽) 일괄 변환")
+        self.radio_region = QRadioButton("현재 페이지에서 선택한 영역만 부분 변환")
+        if has_region:
+            self.radio_region.setChecked(True)
+        else:
+            self.radio_cur.setChecked(True)
+
+        scope_box = QVBoxLayout()
+        scope_box.addWidget(self.radio_cur)
+        scope_box.addWidget(self.radio_all)
+        scope_box.addWidget(self.radio_region)
+        form.addRow("변환 범위:", scope_box)
+
+        self.cb_only_old_text = QCheckBox("옛한글·깨진 문자 포함 줄만 선택 변환 (서식 변화 최소화)")
+        self.cb_only_old_text.setChecked(False)
+        form.addRow("세부 옵션:", self.cb_only_old_text)
+        layout.addLayout(form)
+
+        self._reload_font_combo()
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.button(QDialogButtonBox.StandardButton.Ok).setText("글꼴 변환 실행")
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+    def _reload_font_combo(self) -> None:
+        self.font_combo.clear()
+        only_old = self.cb_old_only.isChecked()
+        for f in self._all_fonts:
+            if only_old and not f.get("old_hangul"):
+                continue
+            tag = "[옛한글 지원] " if f.get("old_hangul") else ""
+            self.font_combo.addItem(f"{tag}{f['name']} ({f['filename']})", str(f["path"]))
+        if self.font_combo.count() == 0:
+            for f in self._all_fonts:
+                self.font_combo.addItem(f"{f['name']} ({f['filename']})", str(f["path"]))
+
+    def values(self) -> dict[str, object]:
+        if self.radio_all.isChecked():
+            scope = "all"
+        elif self.radio_region.isChecked():
+            scope = "region"
+        else:
+            scope = "current"
+        return {
+            "font_path": str(self.font_combo.currentData() or ""),
+            "scope": scope,
+            "only_old_hangul": self.cb_only_old_text.isChecked(),
+        }

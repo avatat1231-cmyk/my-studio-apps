@@ -40,6 +40,67 @@ def find_korean_font_path() -> Path | None:
     return None
 
 
+def list_system_fonts() -> list[dict[str, object]]:
+    """PC에 설치된 TTF/TTC/OTF 글꼴 목록을 수집하고 옛한글(중세국어) 지원 여부를 판별합니다."""
+    windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+    font_dirs = [
+        windir / "Fonts",
+        Path.home() / "AppData" / "Local" / "Microsoft" / "Windows" / "Fonts",
+    ]
+    seen_names: set[str] = set()
+    fonts: list[dict[str, object]] = []
+    for folder in font_dirs:
+        if not folder.exists():
+            continue
+        for p in sorted(folder.iterdir()):
+            if p.suffix.lower() not in (".ttf", ".ttc", ".otf"):
+                continue
+            try:
+                font = fitz.Font(fontfile=str(p))
+                disp_name = (font.name or p.stem).strip()
+                if disp_name in seen_names:
+                    continue
+                seen_names.add(disp_name)
+                has_modern = bool(font.has_glyph(0xAC00))  # '가'
+                has_old = bool(font.has_glyph(0x119E) and font.has_glyph(0x1100))  # 아래아 'ㆍ' + 초성 'ᄀ'
+                if not has_modern and not has_old:
+                    continue
+                fonts.append(
+                    {
+                        "name": disp_name,
+                        "filename": p.name,
+                        "path": str(p),
+                        "old_hangul": has_old,
+                    }
+                )
+            except Exception:
+                continue
+
+    fonts.sort(key=lambda item: (not bool(item["old_hangul"]), str(item["name"]).lower()))
+    return fonts
+
+
+def _has_old_hangul_or_broken(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if (
+            0x1100 <= code <= 0x11FF
+            or 0x3130 <= code <= 0x318F
+            or 0xA960 <= code <= 0xA97F
+            or 0xD7B0 <= code <= 0xD7FF
+            or code == 0xFFFD
+        ):
+            return True
+    return False
+
+
+def _int_color_to_rgb(color_int: int) -> RGBTuple:
+    r = ((color_int >> 16) & 0xFF) / 255.0
+    g = ((color_int >> 8) & 0xFF) / 255.0
+    b = (color_int & 0xFF) / 255.0
+    return (r, g, b)
+
+
 def parse_page_ranges(expr: str, total_pages: int) -> list[int]:
     """'1-3, 5, 8-10' 형식의 1-기반 페이지 범위 문자열을 0-기반 인덱스 목록으로 변환합니다."""
     if total_pages <= 0:
@@ -789,6 +850,74 @@ class PdfDocument:
             tw.append(origin, text, font=font, fontsize=fontsize)
             morph = (fitz.Point(cx, cy), fitz.Matrix(angle))
             tw.write_text(page, morph=morph, overlay=True)
+
+    def convert_font_in_pages(
+        self,
+        font_path: Path | str,
+        *,
+        page_indices: Iterable[int] | None = None,
+        rect: RectTuple | None = None,
+        only_old_hangul: bool = False,
+    ) -> int:
+        """지정한 페이지(또는 영역)의 텍스트를 사용자가 고른 PC 내장 글꼴로 일괄/부분 변환합니다."""
+        fpath = Path(font_path)
+        if not fpath.exists():
+            raise FileNotFoundError(f"글꼴 파일을 찾을 수 없습니다: {fpath}")
+        targets = list(range(self.page_count)) if page_indices is None else list(page_indices)
+        clip_rect = fitz.Rect(rect) if rect is not None else None
+
+        self._push_undo()
+        converted_spans = 0
+        custom_font_id = "user_sys_font"
+
+        for idx in targets:
+            page = self._get_page(idx)
+            text_dict = page.get_text("dict")
+            spans_to_replace: list[dict[str, object]] = []
+
+            for block in text_dict.get("blocks", []):
+                if block.get("type", 0) != 0:
+                    continue
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        txt = str(span.get("text") or "")
+                        if not txt.strip():
+                            continue
+                        sbbox = fitz.Rect(span["bbox"])
+                        if clip_rect is not None and not sbbox.intersects(clip_rect):
+                            continue
+                        if only_old_hangul and not _has_old_hangul_or_broken(txt):
+                            continue
+                        spans_to_replace.append(
+                            {
+                                "text": txt,
+                                "bbox": sbbox,
+                                "origin": fitz.Point(span["origin"]),
+                                "size": max(5.0, float(span.get("size") or 11.0)),
+                                "color": _int_color_to_rgb(int(span.get("color") or 0)),
+                            }
+                        )
+
+            if not spans_to_replace:
+                continue
+
+            for sp in spans_to_replace:
+                page.add_redact_annot(sp["bbox"], fill=(1.0, 1.0, 1.0))  # type: ignore[arg-type]
+            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+            page.insert_font(fontname=custom_font_id, fontfile=str(fpath))
+
+            for sp in spans_to_replace:
+                page.insert_text(
+                    sp["origin"],  # type: ignore[arg-type]
+                    str(sp["text"]),
+                    fontsize=float(sp["size"]),
+                    fontname=custom_font_id,
+                    color=sp["color"],  # type: ignore[arg-type]
+                    overlay=True,
+                )
+                converted_spans += 1
+
+        return converted_spans
 
     def save(
         self,

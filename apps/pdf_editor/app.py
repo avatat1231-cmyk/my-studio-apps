@@ -62,6 +62,7 @@ from apps.pdf_editor.canvas import (
 )
 from apps.pdf_editor.converter import images_to_pdf, pdf_to_images, pdf_to_word
 from apps.pdf_editor.dialogs import (
+    FontConvertDialog,
     MergeDialog,
     OcrResultDialog,
     SecurityDialog,
@@ -72,7 +73,7 @@ from apps.pdf_editor.dialogs import (
     WatermarkDialog,
     qcolor_to_rgb_float,
 )
-from apps.pdf_editor.engine import PdfDocument, TextBlockInfo, parse_page_ranges
+from apps.pdf_editor.engine import PdfDocument, TextBlockInfo, list_system_fonts, parse_page_ranges
 from apps.pdf_editor.icon import ensure_icon
 from apps.pdf_editor.ocr import format_ocr_text, make_searchable_pdf, ocr_pdf_pages
 from apps.pdf_editor.printer import AcrobatPrintDialog
@@ -276,6 +277,7 @@ class PdfEditorWindow(QMainWindow):
         self._pending_signature: bytes | None = None
         self._worker: _WorkerThread | None = None
         self._ocr_banner_dismissed: bool = False
+        self._pending_font_convert: dict[str, object] | None = None
 
         self._setup_ui()
         self._setup_menus()
@@ -445,6 +447,8 @@ class PdfEditorWindow(QMainWindow):
         m_tools.addAction("스캔본 OCR (텍스트 추출 보기)...", self._run_ocr_text)
         m_tools.addAction("스캔본 OCR → 검색 가능한 PDF 파일로 저장...", self._run_ocr_searchable_pdf)
         m_tools.addSeparator()
+        m_tools.addAction("내장 글꼴 변환 (옛한글 · 중세국어 복구)...", self._font_convert_dialog)
+        m_tools.addSeparator()
         m_tools.addAction("워터마크 추가...", self._watermark_dialog)
         m_tools.addAction("비밀번호 설정 / 해제...", self._security_dialog)
 
@@ -548,6 +552,11 @@ class PdfEditorWindow(QMainWindow):
         self.act_ocr_quick.setToolTip("스캔된 PDF에 OCR 텍스트를 입혀 마우스로 선택·복사·검색 가능하게 만듭니다")
         self.act_ocr_quick.triggered.connect(self._run_ocr_in_place_prompt)
         tb1.addAction(self.act_ocr_quick)
+
+        self.act_font_convert = QAction("글꼴 변환(옛한글)", self)
+        self.act_font_convert.setToolTip("PC 내장 글꼴(함초롬/바탕/신명조 등)로 일괄 또는 부분 변환해 깨진 중세국어를 복구합니다")
+        self.act_font_convert.triggered.connect(self._font_convert_dialog)
+        tb1.addAction(self.act_font_convert)
 
         # 2행 툴바: 편집 및 주석 도구
         self.addToolBarBreak()
@@ -1049,6 +1058,51 @@ class PdfEditorWindow(QMainWindow):
             self._rebuild_thumbnails()
             self._render_current_page()
             self._update_ui_state()
+
+    def _font_convert_dialog(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "문서 필요", "먼저 PDF 문서를 열어 주세요.")
+            return
+        fonts = list_system_fonts()
+        if not fonts:
+            QMessageBox.warning(self, "글꼴 없음", "PC에서 사용 가능한 한글 내장 글꼴을 찾지 못했습니다.")
+            return
+        dlg = FontConvertDialog(fonts, self.doc.page_count, self.current_page, parent=self)
+        if dlg.exec() != FontConvertDialog.DialogCode.Accepted:
+            return
+        vals = dlg.values()
+        font_path = str(vals.get("font_path") or "")
+        if not font_path:
+            return
+        scope = str(vals.get("scope") or "current")
+        only_old = bool(vals.get("only_old_hangul", False))
+
+        if scope == "region":
+            self._pending_font_convert = {"font_path": font_path, "only_old_hangul": only_old}
+            self._select_tool(ToolMode.CAPTURE)
+            self.status_label.setText("글꼴을 바꿀 영역을 마우스로 드래그해 선택하세요.")
+            return
+
+        indices = [self.current_page] if scope == "current" else list(range(self.doc.page_count))
+        try:
+            count = self.doc.convert_font_in_pages(
+                font_path,
+                page_indices=indices,
+                only_old_hangul=only_old,
+            )
+            self._rebuild_thumbnails()
+            self._render_current_page()
+            self._update_ui_state()
+            scope_lbl = f"{self.current_page + 1}페이지" if scope == "current" else f"전체 {self.doc.page_count}페이지"
+            self.status_label.setText(f"{scope_lbl} 글꼴 변환 완료 ({count}개 텍스트 구간)")
+            QMessageBox.information(
+                self,
+                "글꼴 변환 완료",
+                f"{scope_lbl}에서 {count}개 텍스트 구간의 글꼴을 변환했습니다.\n"
+                "(결과가 어색하면 Ctrl+Z로 바로 되돌릴 수 있습니다.)",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "글꼴 변환 오류", str(exc))
             self.status_label.setText("실행 취소했습니다.")
 
     def _redo(self) -> None:
@@ -1056,6 +1110,51 @@ class PdfEditorWindow(QMainWindow):
             self._rebuild_thumbnails()
             self._render_current_page()
             self._update_ui_state()
+
+    def _font_convert_dialog(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "문서 필요", "먼저 PDF 문서를 열어 주세요.")
+            return
+        fonts = list_system_fonts()
+        if not fonts:
+            QMessageBox.warning(self, "글꼴 없음", "PC에서 사용 가능한 한글 내장 글꼴을 찾지 못했습니다.")
+            return
+        dlg = FontConvertDialog(fonts, self.doc.page_count, self.current_page, parent=self)
+        if dlg.exec() != FontConvertDialog.DialogCode.Accepted:
+            return
+        vals = dlg.values()
+        font_path = str(vals.get("font_path") or "")
+        if not font_path:
+            return
+        scope = str(vals.get("scope") or "current")
+        only_old = bool(vals.get("only_old_hangul", False))
+
+        if scope == "region":
+            self._pending_font_convert = {"font_path": font_path, "only_old_hangul": only_old}
+            self._select_tool(ToolMode.CAPTURE)
+            self.status_label.setText("글꼴을 바꿀 영역을 마우스로 드래그해 선택하세요.")
+            return
+
+        indices = [self.current_page] if scope == "current" else list(range(self.doc.page_count))
+        try:
+            count = self.doc.convert_font_in_pages(
+                font_path,
+                page_indices=indices,
+                only_old_hangul=only_old,
+            )
+            self._rebuild_thumbnails()
+            self._render_current_page()
+            self._update_ui_state()
+            scope_lbl = f"{self.current_page + 1}페이지" if scope == "current" else f"전체 {self.doc.page_count}페이지"
+            self.status_label.setText(f"{scope_lbl} 글꼴 변환 완료 ({count}개 텍스트 구간)")
+            QMessageBox.information(
+                self,
+                "글꼴 변환 완료",
+                f"{scope_lbl}에서 {count}개 텍스트 구간의 글꼴을 변환했습니다.\n"
+                "(결과가 어색하면 Ctrl+Z로 바로 되돌릴 수 있습니다.)",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "글꼴 변환 오류", str(exc))
             self.status_label.setText("다시 실행했습니다.")
 
     # ------------------------------------------------------------------
@@ -1108,6 +1207,29 @@ class PdfEditorWindow(QMainWindow):
 
     def _on_region_captured(self, rect_pts: tuple) -> None:
         if self.doc is None:
+            return
+        if self._pending_font_convert is not None:
+            cfg = self._pending_font_convert
+            self._pending_font_convert = None
+            self._select_tool(ToolMode.SELECT)
+            try:
+                count = self.doc.convert_font_in_pages(
+                    str(cfg["font_path"]),
+                    page_indices=[self.current_page],
+                    rect=rect_pts,
+                    only_old_hangul=bool(cfg.get("only_old_hangul", False)),
+                )
+                self._rebuild_thumbnails()
+                self._render_current_page()
+                self._update_ui_state()
+                self.status_label.setText(f"선택 영역 글꼴 변환 완료 ({count}개 텍스트 구간)")
+                QMessageBox.information(
+                    self,
+                    "부분 글꼴 변환 완료",
+                    f"선택한 영역의 텍스트 {count}개 구간을 지정한 내장 글꼴로 변환했습니다.",
+                )
+            except Exception as exc:
+                QMessageBox.warning(self, "글꼴 변환 오류", str(exc))
             return
         dpi = int(self.dpi_combo.currentText())
         try:
@@ -1289,6 +1411,51 @@ class PdfEditorWindow(QMainWindow):
                 self.status_label.setText(f"선택한 {len(indices)}개 페이지를 삭제했습니다.")
         except ValueError as exc:
             QMessageBox.warning(self, "삭제 불가", str(exc))
+
+    def _font_convert_dialog(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "문서 필요", "먼저 PDF 문서를 열어 주세요.")
+            return
+        fonts = list_system_fonts()
+        if not fonts:
+            QMessageBox.warning(self, "글꼴 없음", "PC에서 사용 가능한 한글 내장 글꼴을 찾지 못했습니다.")
+            return
+        dlg = FontConvertDialog(fonts, self.doc.page_count, self.current_page, parent=self)
+        if dlg.exec() != FontConvertDialog.DialogCode.Accepted:
+            return
+        vals = dlg.values()
+        font_path = str(vals.get("font_path") or "")
+        if not font_path:
+            return
+        scope = str(vals.get("scope") or "current")
+        only_old = bool(vals.get("only_old_hangul", False))
+
+        if scope == "region":
+            self._pending_font_convert = {"font_path": font_path, "only_old_hangul": only_old}
+            self._select_tool(ToolMode.CAPTURE)
+            self.status_label.setText("글꼴을 바꿀 영역을 마우스로 드래그해 선택하세요.")
+            return
+
+        indices = [self.current_page] if scope == "current" else list(range(self.doc.page_count))
+        try:
+            count = self.doc.convert_font_in_pages(
+                font_path,
+                page_indices=indices,
+                only_old_hangul=only_old,
+            )
+            self._rebuild_thumbnails()
+            self._render_current_page()
+            self._update_ui_state()
+            scope_lbl = f"{self.current_page + 1}페이지" if scope == "current" else f"전체 {self.doc.page_count}페이지"
+            self.status_label.setText(f"{scope_lbl} 글꼴 변환 완료 ({count}개 텍스트 구간)")
+            QMessageBox.information(
+                self,
+                "글꼴 변환 완료",
+                f"{scope_lbl}에서 {count}개 텍스트 구간의 글꼴을 변환했습니다.\n"
+                "(결과가 어색하면 Ctrl+Z로 바로 되돌릴 수 있습니다.)",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "글꼴 변환 오류", str(exc))
 
     def _on_page_reordered(self, from_idx: int, to_idx: int) -> None:
         if self.doc is None:
