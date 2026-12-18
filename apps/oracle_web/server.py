@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from apps.oracle_web.engine import METHOD_CATALOG, load_settings, run_oracle_reading, save_settings
+from apps.oracle_web.pdf_export import build_oracle_result_pdf
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 12 * 1024 * 1024  # 12MB (사진 업로드 포함)
@@ -111,6 +112,19 @@ class OracleRequestHandler(BaseHTTPRequestHandler):
             model = str(body.get("model") or "gemini-3.5-flash")
             res = save_settings(api_key=api_key, model=model)
             self._send_json({"ok": True, **res}, HTTPStatus.OK)
+            return
+
+        if path == "/api/export_pdf":
+            try:
+                pdf_bytes = build_oracle_result_pdf(body)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="oracle_result.pdf"')
+                self.send_header("Content-Length", str(len(pdf_bytes)))
+                self.end_headers()
+                self.wfile.write(pdf_bytes)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
 
         self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)

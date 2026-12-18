@@ -163,6 +163,24 @@ class TestOracleEngineAndServer(unittest.TestCase):
                 read_data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(read_data["ok"])
                 self.assertIn("iching", read_data["calculations"])
+
+            req_pdf = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/export_pdf",
+                data=json.dumps(
+                    {
+                        "name": "테스터",
+                        "ai_mode": "offline",
+                        "calculations": read_data["calculations"],
+                        "reading": read_data["reading"],
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with opener.open(req_pdf, timeout=10) as resp:
+                self.assertEqual(resp.status, 200)
+                pdf_bytes = resp.read()
+                self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         finally:
             server.shutdown()
             server.server_close()

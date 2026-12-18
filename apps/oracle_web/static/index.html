@@ -344,6 +344,15 @@
     @media (max-width: 560px) {
       .pillar-grid { grid-template-columns: repeat(2, 1fr); }
     }
+    @media print {
+      body { background: #ffffff !important; color: #111827 !important; }
+      header, .card:not(#resultSection), .no-print, dialog { display: none !important; }
+      #resultSection { display: block !important; border: none !important; background: #ffffff !important; padding: 0 !important; }
+      .sub-card, .pillar, .oh-item, .tarot-card, .reading-body {
+        background: #ffffff !important; color: #111827 !important; border-color: #cbd5e1 !important;
+      }
+      .card-title, h4, .p-hanja, .tarot-card .pos { color: #7f1d1d !important; }
+    }
   </style>
 </head>
 <body>
@@ -486,7 +495,11 @@
     <section id="resultSection" class="card result-section">
       <div class="card-title">
         <span>3. 오라클 판독 결과</span>
-        <span id="modeTag" class="badge"></span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span id="modeTag" class="badge"></span>
+          <button class="btn-ghost no-print" type="button" onclick="printOracleResult()" style="padding:5px 10px;font-size:0.78rem;">🖨 인쇄</button>
+          <button class="btn-ghost no-print" type="button" onclick="downloadOraclePdf()" style="padding:5px 10px;font-size:0.78rem;">📄 PDF 출력</button>
+        </div>
       </div>
       <div id="calcBlocks"></div>
       <div class="sub-card">
@@ -516,6 +529,7 @@
   <script>
     let imageBase64 = "";
     let imageMime = "image/jpeg";
+    let lastOracleResult = null;
 
     function syncChips() {
       const boxes = document.querySelectorAll('input[name="method"]');
@@ -657,6 +671,40 @@
         opt.textContent = y === baseYear ? `${y}년 (올해)` : (y === baseYear + 1 ? `${y}년 (내년)` : `${y}년`);
         if (y === defaultYear) opt.selected = true;
         sel.appendChild(opt);
+      }
+    }
+
+    function printOracleResult() {
+      if (!lastOracleResult) {
+        alert("먼저 오라클 판독을 실행해 주세요.");
+        return;
+      }
+      window.print();
+    }
+
+    async function downloadOraclePdf() {
+      if (!lastOracleResult) {
+        alert("먼저 오라클 판독을 실행해 주세요.");
+        return;
+      }
+      try {
+        const res = await fetch("/api/export_pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(lastOracleResult),
+        });
+        if (!res.ok) throw new Error("PDF 생성에 실패했습니다.");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `초지능_AI_오라클_${lastOracleResult.name || "결과"}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert("PDF 출력 오류: " + (err.message || err));
       }
     }
 
@@ -875,6 +923,12 @@
           ? `[AI 연결 안내: ${data.ai_error}]\n\n${data.reading || ""}`
           : (data.reading || "");
         document.getElementById("readingBody").textContent = bodyText;
+        lastOracleResult = {
+          name: payload.name || "질문자",
+          ai_mode: data.ai_mode || "offline",
+          calculations: data.calculations || {},
+          reading: bodyText,
+        };
         const sec = document.getElementById("resultSection");
         sec.classList.add("visible");
         sec.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -903,6 +957,40 @@
         opt.textContent = y === baseYear ? `${y}년 (올해)` : (y === baseYear + 1 ? `${y}년 (내년)` : `${y}년`);
         if (y === defaultYear) opt.selected = true;
         sel.appendChild(opt);
+      }
+    }
+
+    function printOracleResult() {
+      if (!lastOracleResult) {
+        alert("먼저 오라클 판독을 실행해 주세요.");
+        return;
+      }
+      window.print();
+    }
+
+    async function downloadOraclePdf() {
+      if (!lastOracleResult) {
+        alert("먼저 오라클 판독을 실행해 주세요.");
+        return;
+      }
+      try {
+        const res = await fetch("/api/export_pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(lastOracleResult),
+        });
+        if (!res.ok) throw new Error("PDF 생성에 실패했습니다.");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `초지능_AI_오라클_${lastOracleResult.name || "결과"}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert("PDF 출력 오류: " + (err.message || err));
       }
     }
 

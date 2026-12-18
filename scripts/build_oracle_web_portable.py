@@ -20,8 +20,6 @@ EXCLUDED_MODULES = [
     "PySide6",
     "PyQt5",
     "PyQt6",
-    "pymupdf",
-    "fitz",
     "torch",
     "torchaudio",
     "torchvision",

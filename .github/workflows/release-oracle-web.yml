@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install requests pillow pyinstaller
+          pip install requests pillow pymupdf pyinstaller
 
       - name: Run Oracle Web unit tests
         shell: pwsh
